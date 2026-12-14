@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StreamSaver Pro - Test</title>
+    <style>
+:root {
+    --primary: #6366f1;
+    --bg: #0f172a;
+    --sidebar-bg: #1e293b;
+    --card-bg: #1e293b;
+    --text: #f8fafc;
+    --text-muted: #94a3b8;
+    --border: #334155;
+    --accent-onedrive: #0078D4;
+ }
+
+ body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: var(--bg);
+    color: var(--text);
+    margin: 0;
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+ }
+
+  /* --- Sidebar --- */
+.sidebar {
+    width: 280px;
+    background-color: var(--sidebar-bg);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    z-index: 10;
+ }
+
+.fav-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    flex: 1;
+    overflow-y: auto;
+ }
+
+.fav-item {
+    padding: 10px;
+    margin-bottom: 8px;
+    border-radius: 6px;
+    background: rgba(255,255,255,0.05);
+    cursor: pointer;
+    font-size: 0.9rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+ }
+
+.fav-item:hover {
+    background: rgba(255,255,255,0.1);
+ }
+
+  /* --- Main Content --- */
+ main {
+    flex: 1;
+    padding: 30px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+ }
+
+.container { width: 100%; max-width: 900px; margin: 0 auto; }
+
+.header-section {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 15px;
+    margin-bottom: 30px;
+ }
+
+.input-group {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+    max-width: 800px;
+    margin: 0 auto;
+ }
+
+ input {
+    flex: 1;
+    padding: 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+ }
+
+ button {
+    padding: 12px 20px;
+    background: var(--primary);
+    border: none;
+    color: white;
+    border-radius: 8px;
+    cursor: pointer;
+ font-weight: bold;
+ }
+
+ button:hover { opacity: 0.9; }
+ button:disabled { background: var(--border); cursor: not-allowed; }
+
+  /* --- Status & Players --- */
+.status { margin-top: 15px; min-height: 20px; color: var(--text-muted); }
+.error { color: #f87171; }
+.success { color: #4ade80; }
+
+.video-wrapper { display: none; margin-bottom: 20px; width: 100%; }
+video { width: 100%; border-radius: 8px; height: auto; }
+
+  /* --- Controls & Display --- */
+.controls { display: none; background: var(--card-bg); padding: 20px; border-radius: 12px; text-align: left; width: 100%; }
+ 
+.info-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+    margin-bottom: 15px;
+    background: rgba(255,255,255,0.05);
+    padding: 15px;
+    border-radius: 8px;
+    width: 100%;
+ }
+.info-item label { display: block; font-size: 0.75rem; color: var(--text-muted); margin-bottom: 4px; }
+.info-item div { font-weight: 600; font-size: 0.9rem; }
+
+.stream-options { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.option-btn {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 16px;
+    border-radius: 4px;
+ cursor: pointer;
+}
+.option-btn:hover { border-color: var(--primary); }
+.option-btn.active { border-color: var(--primary); background: rgba(99, 102, 241, 0.2); }
+
+.azure-btn {
+    background-color: var(--accent-onedrive);
+    color: white;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.azure-btn:hover { background-color: #005a9e; }
+
+    </style>
+</head>
+<body>
+
+<div class="sidebar">
+  <div>
+    <h3>Favorites</h3>
+    <ul id="favoriteList" class="fav-list">
+    <li style="color:var(--text-muted)">No favorites.</li>
+    </ul>
+  </div>
+</div>
+
+<main>
+  <div class="container">
+    <div class="header-section">
+    <h1 style="margin:0; font-size:1.5rem;">StreamSaver Pro</h1>
+ </div>
+
+    <div class="input-group">
+    <input type="url" id="videoUrl" placeholder="Paste URL here" autocomplete="off">
+    <button onclick="processVideo()">Get Video</button>
+ </div>
+
+    <!-- Placeholder pour l'infoLabel manquante -->
+    <div style="height: 20px;" id="infoLabel"></div>
+
+    <div class="video-wrapper" id="videoWrapper">
+    <video id="mainPlayer" controls></video>
+ </div>
+
+    <div id="downloadControls" class="controls">
+    <div id="fileInfo" class="info-grid" style="display:none;">
+    <div class="info-item"><label>Format</label><div id="metaFormat">--</div></div>
+    <div class="info-item"><label>Duration</label><div id="metaDuration">--</div></div>
+    <div class="info-item"><label>Resolution</label><div id="metaRes">--</div></div>
+ </div>
+
+    <div style="margin-bottom:10px; font-weight:bold; font-size:0.9rem; color:var(--text-muted);">Select Quality:</div>
+    <div id="streamList" class="stream-options"></div>
+
+    <div style="margin-top:15px; border-top:1px solid var(--border); padding-top:15px;">
+    <h3 style="margin:0 0 10px 0; font-size:0.9rem;">Save to OneDrive:</h3>
+    <button id="azureUploadBtn" class="azure-btn" onclick="triggerAzureUpload()" disabled>
+    ☁️ Upload to OneDrive
+    </button>
+    <button onclick="downloadLocal()" style="margin-left:10px; border:1px solid var(--border); background:transparent; color:var(--text);">Download Directly</button>
+    </div>
+    </div>
+ </div>
+</main>
+
+<script>
+    // --- State Management ---
+    let rawStreams = {};
+    let selectedStreamUrl = null;
+    let rawFileName = 'unknown';
+  
+    // --- Elements ---
+    const urlInput = document.getElementById('videoUrl');
+    const statusEl = document.getElementById('status');
+    const controls = document.getElementById('downloadControls');
+    const streamList = document.getElementById('streamList');
+    const videoWrapper = document.getElementById('videoWrapper');
+    const azureBtn = document.getElementById('azureUploadBtn');
+    const infoDivs = document.getElementById('fileInfo');
+    const mainPlayer = document.getElementById('mainPlayer');
+
+    function setStatus(msg, type) {
+    statusEl.textContent = msg;
+    statusEl.className = 'status ' + type;
+ }
+
+    function toggleSidebar() { 
+    // Exemple de fonction vide pour maintenir la structure
+  }
+
+    function handleEnter(e) { if (e.key === 'Enter') processVideo(); }
+
+    // --- 1. Favorites Logic ---
+    function renderFavorites() {
+    const list = document.getElementById('favoriteList');
+    // Placeholder simple
+    if(list.children[0].textContent.includes("No favorites")) {
+    list.innerHTML = '';
+   }
+    // Dans une vraie implémentation, on chargerait depuis localStorage ici
+ }
+
+    // --- 2. YouTube Logic ---
+    function extractVideoId(url) {
+    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
+    const match = url.match(regExp);
+    return (match && match[2].length === 11)? match[2]: null;
+ }
+
+    async function fetchYouTubeData(id) {
+   try {
+    const res = await fetch(`https://pipedapi.kavin.rocks/v2/streams/${id}`);
+    if(!res.ok) throw new Error("Video not found");
+    const data = await res.json();
+    return data;
+    } catch (e) {
+    throw new Error(e.message);
+   }
+}
+
+    // --- 3. Main Processor ---
+    async function processVideo() {
+    const url = urlInput.value.trim();
+    if (!url) {
+    setStatus("Enter a URL first.", "error");
+    return;
+  }
+
+    // Reset UI
+    controls.style.display = 'none';
+    streamList.innerHTML = '';
+    videoWrapper.style.display = 'none';
+    azureBtn.disabled = true;
+    rawStreams = {};
+    selectedStreamUrl = null;
+
+    const vidId = extractVideoId(url);
+
+    if (vidId) {
+    setStatus("Fetching YouTube streams...", "normal");
+   try {
+    const data = await fetchYouTubeData(vidId);
+  
+    // Mapping qualités -> URLs
+    rawStreams = {};
+    const qualities = Object.keys(data.streams).sort((a,b) => {
+    const getNum = (s) => parseInt(s) || (s.includes('1080')?1080:0);
+    return getNum(b) - getNum(a);
+  });
+
+    qualities.forEach(key => {
+    rawStreams[key] = data.streams[key].url;
+  });
+
+    // Meta Data
+    document.getElementById('metaFormat').textContent = "MP4";
+    document.getElementById('metaDuration').textContent = (data.duration || 0) + "s";
+    document.getElementById('metaRes').textContent = "Auto-Selected";
+    rawFileName = vidId;
+
+    // Setup Player
+    videoWrapper.style.display = 'block';
+    mainPlayer.src = Object.values(rawStreams)[0];
+    setStatus("YouTube Video Loaded.", "success");
+  
+    renderStreamButtons();
+    wrapperReady("YouTube Video"); // Appel correct
+
+    } catch (e) {
+    setStatus("Error: " + e.message, "error");
+   }
+    return;
+  }
+
+    setStatus("Please provide a valid URL.", "error");
+}
+
+    function renderStreamButtons() {
+    streamList.innerHTML = '';
+    const keys = Object.keys(rawStreams);
+  
+    keys.forEach(key => {
+    const btn = document.createElement('button');
+    btn.className = 'option-btn';
+    btn.textContent = key;
+    btn.onclick = () => {
+    selectedStreamUrl = rawStreams[key];
+    setStatus(`Selected: ${key}`, "success");
+    document.querySelectorAll('.option-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+   };
+    streamList.appendChild(btn);
+   });
+}
+
+    // --- 4. Prep for Download ---
+    function wrapperReady(sourceLabel) {
+    controls.style.display = 'block';
+    infoDivs.style.display = 'grid';
+    azureBtn.disabled = false;
+    setStatus("Ready to download", "success");
+ }
+
+    // --- 5. Download Functions ---
+
+    async function downloadLocal() {
+    if (!selectedStreamUrl) {
+    setStatus("Select a quality first.", "error");
+    return;
+  }
+
+    const btn = event.target;
+    const origText = btn.textContent;
+    btn.textContent = "Downloading...";
+    btn.disabled = true;
+
+   try {
+    const res = await fetch(selectedStreamUrl);
+    const blob = await res.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = `${rawFileName}.mp4`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(blobUrl);
+    setStatus("Download Complete!", "success");
+    } catch (err) {
+    console.error(err);
+    window.open(selectedStreamUrl, '_blank');
+    } finally {
+    btn.textContent = origText;
+    btn.disabled = false;
+   }
+}
+
+    async function triggerAzureUpload() {
+    if (!selectedStreamUrl) return;
+
+    const btn = document.getElementById('azureUploadBtn');
+    btn.textContent = "Uploading...";
+    btn.disabled = true;
+
+   try {
+    // OPTION 1: Appelle votre backend Vercel
+    const res = await fetch('/api/download-to-onedrive', { 
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sourceUrl: selectedStreamUrl, filename: `${rawFileName}.mp4` })
+   });
+  
+    const data = await res.json();
+    if(data.success) setStatus("Uploading to OneDrive...", "normal");
+    else throw new Error("Backend failed");
+
+    // OPTION 2 (Fallback): Si pas de backend déployé, ouvrir manuellement
+   /* 
+    window.open(selectedStreamUrl, '_blank');
+    alert("Video saved directly. You can now move it to OneDrive.");
+  */
+
+    } catch (err) {
+    console.error(err);
+    setStatus("Error: Check server connection (Vercel).", "error");
+    } finally {
+    btn.textContent = "☁️ Upload to OneDrive";
+    btn.disabled = false;
+   }
+}
+</script>
+</body>
+</html>
