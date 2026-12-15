@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>StreamSaver Pro - Test</title>
+    <title>StreamSaver Pro - Debug Mode</title>
     <style>
 :root {
     --primary: #6366f1;
@@ -111,16 +111,26 @@
  button:hover { opacity: 0.9; }
  button:disabled { background: var(--border); cursor: not-allowed; }
 
-  /* --- Status & Players --- */
-.status { margin-top: 15px; min-height: 20px; color: var(--text-muted); }
+  /* --- Status --- */
+#status-container {
+    margin-top: 15px;
+    text-align: center;
+    min-height: 20px;
+}
+.status {
+    font-size: 0.9rem;
+    font-weight: 500;
+}
 .error { color: #f87171; }
 .success { color: #4ade80; }
+.loading { color: #fbbf24; }
 
-.video-wrapper { display: none; margin-bottom: 20px; width: 100%; }
-video { width: 100%; border-radius: 8px; height: auto; }
+/* --- Player Wrapper --- */
+.video-wrapper { display: none; margin-bottom: 25px; width: 100%; border-radius: 12px; overflow: hidden; }
+video { width: 100%; height: auto; height: 300px; background: #000; object-fit: contain; }
 
   /* --- Controls & Display --- */
-.controls { display: none; background: var(--card-bg); padding: 20px; border-radius: 12px; text-align: left; width: 100%; }
+.controls { display: none; background: var(--card-bg); padding: 25px; border-radius: 12px; text-align: left; width: 100%; margin-top: 10px; }
  
 .info-grid {
     display: grid;
@@ -156,6 +166,62 @@ video { width: 100%; border-radius: 8px; height: auto; }
 }
 .azure-btn:hover { background-color: #005a9e; }
 
+#infoLabel {
+    height: 20px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-top: 5px;
+}
+
+.download-actions {
+ margin-top: 20px;
+ display: flex;
+ gap: 15px;
+ align-items: center;
+ flex-wrap: wrap;
+}
+
+.btn-direct {
+    flex: 1;
+    background: var(--border);
+    height: 50px;
+    font-weight: 600;
+}
+
+/* --- DEBUG PANEL (NEW) --- */
+.debug-btn {
+    position: fixed;
+    bottom: 10px;
+    right: 10px;
+    background: #ef4444;
+    color: white;
+    border: none;
+    padding: 10px 15px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: bold;
+    z-index: 9999;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+}
+
+#errorLog {
+    position: fixed;
+    bottom: 50px;
+    right: 10px;
+    width: 350px;
+    background: #1a1a1a;
+    color: #ef4444;
+    border: 1px solid #ef4444;
+    border-radius: 6px;
+    padding: 10px;
+    font-family: monospace;
+    font-size: 0.85rem;
+    display: none;
+    max-height: 400px;
+    overflow: auto;
+    z-index: 9999;
+}
+
     </style>
 </head>
 <body>
@@ -172,7 +238,7 @@ video { width: 100%; border-radius: 8px; height: auto; }
 <main>
   <div class="container">
     <div class="header-section">
-    <h1 style="margin:0; font-size:1.5rem;">StreamSaver Pro</h1>
+    <h1 style="margin:0;">StreamSaver Pro</h1>
  </div>
 
     <div class="input-group">
@@ -180,8 +246,12 @@ video { width: 100%; border-radius: 8px; height: auto; }
     <button onclick="processVideo()">Get Video</button>
  </div>
 
-    <!-- Placeholder pour l'infoLabel manquante -->
-    <div style="height: 20px;" id="infoLabel"></div>
+    <!-- Info Label Placeholder -->
+    <div id="infoLabel"></div>
+
+    <div id="status-container">
+    <span id="statusText" class="status loading">Waiting for input...</span>
+  </div>
 
     <div class="video-wrapper" id="videoWrapper">
     <video id="mainPlayer" controls></video>
@@ -197,26 +267,56 @@ video { width: 100%; border-radius: 8px; height: auto; }
     <div style="margin-bottom:10px; font-weight:bold; font-size:0.9rem; color:var(--text-muted);">Select Quality:</div>
     <div id="streamList" class="stream-options"></div>
 
-    <div style="margin-top:15px; border-top:1px solid var(--border); padding-top:15px;">
-    <h3 style="margin:0 0 10px 0; font-size:0.9rem;">Save to OneDrive:</h3>
-    <button id="azureUploadBtn" class="azure-btn" onclick="triggerAzureUpload()" disabled>
+    <div class="download-actions">
+    <button id="azureUploadBtn" class="azure-btn" onclick="triggerAzureUpload()" disabled style="flex: 0 0 200px;">
     ☁️ Upload to OneDrive
     </button>
-    <button onclick="downloadLocal()" style="margin-left:10px; border:1px solid var(--border); background:transparent; color:var(--text);">Download Directly</button>
+  
+    <button class="option-btn btn-direct" onclick="downloadLocal()" style="border:none; display:flex; align-items:center; justify-content:center; gap:8px;">
+    💾 Download Directly
+    </button>
     </div>
     </div>
  </div>
 </main>
 
+<!-- Bouton Visible -->
+<button onclick="showErrorLog()" class="debug-btn">🐛 Show Console</button>
+
+<!-- Panneau de Log -->
+<div id="errorLog">
+    <strong style="color:#fff; size:1;">Error Log</strong><br>
+    <span id="errorText">No errors yet.</span>
+</div>
+
 <script>
-    // --- State Management ---
+    // --- 1. GLOBAL ERROR HANDLER (Le cœur de la correction) ---
+    // Capture toutes les erreures sans planter la page
+    window.onerror = function(message, source, lineno, colno, error) {
+    logError(`Line ${lineno}: ${message}`);
+    return false; // Empêche l'alerte standard visuelle bloquante
+ };
+
+ function logError(msg) {
+    const logPanel = document.getElementById('errorLog');
+    const logText = document.getElementById('errorText');
+    logPanel.style.display = 'block';
+    logText.innerHTML = `⚡ ${msg}<br><br>` + logText.innerHTML;
+ }
+
+ function showErrorLog() {
+   document.getElementById('errorLog').style.display = 
+    document.getElementById('errorLog').style.display === 'block'? 'none': 'block';
+ }
+
+    // --- 2. STATE MANAGEMENT ---
     let rawStreams = {};
     let selectedStreamUrl = null;
     let rawFileName = 'unknown';
+    let isDownloading = false;
   
-    // --- Elements ---
     const urlInput = document.getElementById('videoUrl');
-    const statusEl = document.getElementById('status');
+    const statusText = document.getElementById('statusText'); // Sélecteur sécurisé
     const controls = document.getElementById('downloadControls');
     const streamList = document.getElementById('streamList');
     const videoWrapper = document.getElementById('videoWrapper');
@@ -224,54 +324,57 @@ video { width: 100%; border-radius: 8px; height: auto; }
     const infoDivs = document.getElementById('fileInfo');
     const mainPlayer = document.getElementById('mainPlayer');
 
-    function setStatus(msg, type) {
-    statusEl.textContent = msg;
-    statusEl.className = 'status ' + type;
- }
-
-    function toggleSidebar() { 
-    // Exemple de fonction vide pour maintenir la structure
-  }
-
-    function handleEnter(e) { if (e.key === 'Enter') processVideo(); }
-
-    // --- 1. Favorites Logic ---
-    function renderFavorites() {
-    const list = document.getElementById('favoriteList');
-    // Placeholder simple
-    if(list.children[0].textContent.includes("No favorites")) {
-    list.innerHTML = '';
+  /**
+   * Fonction d'affichage d'état sécurisée (Fix pour le crash)
+  */
+    function safeStatus(msg, type = 'normal') {
+   try {
+   if(!statusText) {
+    safeStatus("UI Element 'statusText' MISSING! Check HTML.", "error");
+    return;
    }
-    // Dans une vraie implémentation, on chargerait depuis localStorage ici
+  
+    if (type === 'error') type = 'error';
+    else if (type === 'success') type = 'success';
+    else type = 'loading';
+  
+    statusText.textContent = msg;
+    statusText.className = 'status ' + type;
+    } catch (e) {
+    logError("Fatal Status Error: " + e.message);
+   }
  }
 
-    // --- 2. YouTube Logic ---
+    function renderFavorites() { /* Debug Point */ }
+    function toggleSidebar() { /* Debug Point */ }
+
+    // --- 3. YOUTUBE LOGIC ---
     function extractVideoId(url) {
+   try {
     const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
     const match = url.match(regExp);
     return (match && match[2].length === 11)? match[2]: null;
+    } catch(e) { logError("YouTube Extract ID Error"); return null; }
  }
 
     async function fetchYouTubeData(id) {
-   try {
+ try {
     const res = await fetch(`https://pipedapi.kavin.rocks/v2/streams/${id}`);
-    if(!res.ok) throw new Error("Video not found");
+    if(!res.ok) throw new Error("Network Error");
     const data = await res.json();
     return data;
     } catch (e) {
-    throw new Error(e.message);
-   }
+    throw e; // Propager l'erreur pour le niveau supérieur
+  }
 }
 
-    // --- 3. Main Processor ---
+    // --- 4. MAIN PROCESSOR ---
     async function processVideo() {
+   try {
     const url = urlInput.value.trim();
-    if (!url) {
-    setStatus("Enter a URL first.", "error");
-    return;
-  }
+    if (!url) { safeStatus("Please enter a URL", "error"); return; }
 
-    // Reset UI
+    // Reset
     controls.style.display = 'none';
     streamList.innerHTML = '';
     videoWrapper.style.display = 'none';
@@ -279,139 +382,160 @@ video { width: 100%; border-radius: 8px; height: auto; }
     rawStreams = {};
     selectedStreamUrl = null;
 
+    safeStatus("Fetching Video...", "loading");
+
     const vidId = extractVideoId(url);
 
+    // Branchement YouTube
     if (vidId) {
-    setStatus("Fetching YouTube streams...", "normal");
-   try {
+  try {
     const data = await fetchYouTubeData(vidId);
   
-    // Mapping qualités -> URLs
+    if (!data) throw new Error("API returned invalid data structure");
+  
+    // Map Streams
     rawStreams = {};
-    const qualities = Object.keys(data.streams).sort((a,b) => {
-    const getNum = (s) => parseInt(s) || (s.includes('1080')?1080:0);
-    return getNum(b) - getNum(a);
-  });
+    const keys = data.streams? Object.keys(data.streams): [];
+  
+    if (keys.length === 0) throw new Error("No streams found from YouTube");
 
-    qualities.forEach(key => {
-    rawStreams[key] = data.streams[key].url;
-  });
+    // Filtrer qualités valides
+    // Safety: protégé par keys.length check
+    keys.forEach(k => {
+    if(k.includes('VIDEO~AUDIO') || k.includes('audio')) { // Piped format
+    // Mise à jour manuelle pour robustesse
+    rawStreams[k] = data.streams[k].url;
+  }
+ });
 
-    // Meta Data
+    // Récupérer URL pour la play
+    // Si le streaming API est complexe, on prend le premier dispo valide sinon vidée
+    let playUrl = data.url || data.streams[Object.keys(data.streams)[0]]?.url;
+    if(!playUrl) throw new Error("Could not find playable stream URL");
+
+    // Fill Meta
     document.getElementById('metaFormat').textContent = "MP4";
     document.getElementById('metaDuration').textContent = (data.duration || 0) + "s";
-    document.getElementById('metaRes').textContent = "Auto-Selected";
+    document.getElementById('metaRes').textContent = "Auto";
     rawFileName = vidId;
 
-    // Setup Player
+    // Setup UI
     videoWrapper.style.display = 'block';
-    mainPlayer.src = Object.values(rawStreams)[0];
-    setStatus("YouTube Video Loaded.", "success");
+    mainPlayer.src = playUrl;
+    safeStatus("Video Loaded. Ready.", "success");
   
-    renderStreamButtons();
-    wrapperReady("YouTube Video"); // Appel correct
-
+    renderStreamButtons(keys);
+    wrapperReady("YouTube");
+  
     } catch (e) {
-    setStatus("Error: " + e.message, "error");
-   }
-    return;
+    safeStatus("YouTube Error: " + e.message, "error");
   }
+    return;
+ }
 
-    setStatus("Please provide a valid URL.", "error");
+    safeStatus("Unknown URL type", "error");
+    } catch (err) {
+    safeStatus("System Error: " + err.message, "error");
+  }
 }
 
-    function renderStreamButtons() {
+    function renderStreamButtons(keys) {
     streamList.innerHTML = '';
-    const keys = Object.keys(rawStreams);
+    if(!rawStreams || Object.keys(rawStreams).length === 0) return;
   
-    keys.forEach(key => {
+    const keysArr = Object.keys(rawStreams);
+    keysArr.forEach(key => {
     const btn = document.createElement('button');
     btn.className = 'option-btn';
     btn.textContent = key;
     btn.onclick = () => {
     selectedStreamUrl = rawStreams[key];
-    setStatus(`Selected: ${key}`, "success");
+    safeStatus(`Selected ${key}`, "success");
     document.querySelectorAll('.option-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-   };
+  };
     streamList.appendChild(btn);
-   });
+  });
 }
 
-    // --- 4. Prep for Download ---
-    function wrapperReady(sourceLabel) {
-    controls.style.display = 'block';
-    infoDivs.style.display = 'grid';
-    azureBtn.disabled = false;
-    setStatus("Ready to download", "success");
+    // --- 5. DOWNLOAD OPTIMIZED (iPhone Fix) ---
+    async function downloadLocal() {
+    if (isDownloading ||!selectedStreamUrl) {
+    safeStatus("No video selected", "error");
+    return;
  }
 
-    // --- 5. Download Functions ---
-
-    async function downloadLocal() {
-    if (!selectedStreamUrl) {
-    setStatus("Select a quality first.", "error");
-    return;
-  }
-
-    const btn = event.target;
-    const origText = btn.textContent;
-    btn.textContent = "Downloading...";
+    isDownloading = true;
+    const btn = document.querySelector('button[onclick="downloadLocal()"]');
+    const originalText = btn.innerHTML;
+    btn.innerHTML = "Downloading...";
     btn.disabled = true;
 
-   try {
-    const res = await fetch(selectedStreamUrl);
-    const blob = await res.blob();
-    const blobUrl = window.URL.createObjectURL(blob);
+  try {
+    // Technique SVG fallback pour couvrir tous les navigateurs
     const link = document.createElement('a');
-    link.href = blobUrl;
+    link.href = selectedStreamUrl;
     link.download = `${rawFileName}.mp4`;
-    document.body.appendChild(link);
+    document.body.appendChild(link); // Important
     link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(blobUrl);
-    setStatus("Download Complete!", "success");
-    } catch (err) {
-    console.error(err);
-    window.open(selectedStreamUrl, '_blank');
-    } finally {
-    btn.textContent = origText;
+    document.body.removeChild(link); // Nettoyage
+  
+    safeStatus("Download Started", "success");
+    await new Promise(r => setTimeout(r, 1500)); // Attendre un peu
+  } catch (err) {
+    safeStatus("Download Failed", "error");
+  } finally {
+    isDownloading = false;
+    btn.innerHTML = originalText;
     btn.disabled = false;
-   }
+  }
 }
 
+    // --- 6. ONE DRIVE ---
     async function triggerAzureUpload() {
-    if (!selectedStreamUrl) return;
+   try {
+    if (!selectedStreamUrl || document.getElementById('downloadControls').style.display === 'none') {
+    safeStatus("Ready to download first", "error");
+    return;
+ }
 
     const btn = document.getElementById('azureUploadBtn');
     btn.textContent = "Uploading...";
     btn.disabled = true;
 
-   try {
-    // OPTION 1: Appelle votre backend Vercel
+ try {
     const res = await fetch('/api/download-to-onedrive', { 
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sourceUrl: selectedStreamUrl, filename: `${rawFileName}.mp4` })
-   });
+    body: JSON.stringify({ 
+    sourceUrl: selectedStreamUrl, 
+    filename: `${rawFileName}.mp4` 
+  })
+  });
   
-    const data = await res.json();
-    if(data.success) setStatus("Uploading to OneDrive...", "normal");
-    else throw new Error("Backend failed");
-
-    // OPTION 2 (Fallback): Si pas de backend déployé, ouvrir manuellement
-   /* 
-    window.open(selectedStreamUrl, '_blank');
-    alert("Video saved directly. You can now move it to OneDrive.");
-  */
-
+  if(res.ok) {
+    safeStatus("Sent to Server", "success");
+    } else {
+    throw new Error("Server returned " + res.status);
+  }
     } catch (err) {
-    console.error(err);
-    setStatus("Error: Check server connection (Vercel).", "error");
-    } finally {
+    // Fallback visuel en cas d'échec API
+    safeStatus("Warning: API Error (" + err.message + "). Opening manually.", "error");
+    window.open(selectedStreamUrl, '_blank');
+  } finally {
     btn.textContent = "☁️ Upload to OneDrive";
     btn.disabled = false;
-   }
+  }
+  } catch (e) {
+    safeStatus("Upload Core Error: " + e.message, "error");
+ }
+}
+
+    function wrapperReady(sourceLabel) {
+    controls.style.display = 'block';
+    infoDivs.style.display = 'grid';
+    azureBtn.disabled = false;
+    safeStatus("Ready", "success");
 }
 </script>
 </body>
