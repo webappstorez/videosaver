@@ -124,6 +124,10 @@
   .badge.local { background: rgba(45,138,78,.12); color: var(--success); }
   .badge.cloud { background: rgba(0,120,212,.1); color: var(--onedrive); }
   .badge.busy { background: rgba(232,93,42,.1); color: var(--accent); }
+  .badge.saved { background: rgba(156,152,137,.15); color: var(--muted); }
+  .lib-sources { display: inline-flex; margin-bottom: 10px; }
+  .local-bar { display: flex; gap: 8px; align-items: center; padding: 9px 12px; border: 1.5px dashed var(--card-border); border-radius: 10px; margin-bottom: 12px; font-size: .7rem; color: var(--muted); }
+  #localLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .empty { text-align: center; color: var(--muted); font-size: .74rem; line-height: 1.6; padding: 28px 14px; border: 1.5px dashed var(--card-border); border-radius: 12px; }
   .pl-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
   .pl-info { font-size: .68rem; color: var(--muted); margin-bottom: 12px; line-height: 1.5; }
@@ -223,6 +227,18 @@
       <h2>Library</h2>
       <button class="small-btn ghost" id="refreshLibBtn">Refresh</button>
     </div>
+    <div class="pill-group lib-sources">
+      <button class="pill src-pill active" data-src="all">All</button>
+      <button class="pill src-pill" data-src="onedrive">OneDrive</button>
+      <button class="pill src-pill" data-src="local">Local</button>
+    </div>
+    <div class="local-bar">
+      <span id="localLabel">No local folder chosen</span>
+      <button class="small-btn ghost" id="pickFolderBtn">Choose local folder</button>
+      <button class="small-btn ghost" id="clearFolderBtn" title="Forget this folder" style="display:none">✕</button>
+    </div>
+    <input type="file" id="folderInput" webkitdirectory multiple hidden>
+    <input type="file" id="filesInput" multiple accept="video/*,audio/*,.mp4,.mp3,.m4a,.webm,.mkv,.mov" hidden>
     <div id="libraryList"></div>
   </section>
 
@@ -504,7 +520,6 @@
       start = end + 1;
       if (onProgress) onProgress(Math.round((start / total) * 100));
     }
-    libraryCache = null;
     return item;
   }
 
@@ -520,22 +535,26 @@
   // =====================================================================
   // Offline storage (IndexedDB on this device)
   // =====================================================================
-  const DB_NAME = 'zvl-offline', STORE = 'files';
+  const DB_NAME = 'zvl-offline', STORE = 'files', HANDLES = 'handles';
   let dbPromise = null;
   function idb() {
     if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
-      const r = indexedDB.open(DB_NAME, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
+      const r = indexedDB.open(DB_NAME, 2);
+      r.onupgradeneeded = () => {
+        for (const name of [STORE, HANDLES]) {
+          if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' });
+        }
+      };
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
     return dbPromise;
   }
-  async function idbTx(mode, fn) {
+  async function idbTx(store, mode, fn) {
     const db = await idb();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
-      const req = fn(tx.objectStore(STORE));
+      const tx = db.transaction(store, mode);
+      const req = fn(tx.objectStore(store));
       let out;
       if (req) req.onsuccess = () => { out = req.result; };
       tx.oncomplete = () => resolve(out);
@@ -543,10 +562,10 @@
       tx.onabort = () => reject(tx.error || new Error('Storage full or unavailable'));
     });
   }
-  const offlineGet = id => idbTx('readonly', s => s.get(id));
-  const offlinePut = rec => idbTx('readwrite', s => s.put(rec));
-  const offlineDel = id => idbTx('readwrite', s => s.delete(id));
-  const offlineKeys = () => idbTx('readonly', s => s.getAllKeys());
+  const offlineGet = id => idbTx(STORE, 'readonly', s => s.get(id));
+  const offlinePut = rec => idbTx(STORE, 'readwrite', s => s.put(rec));
+  const offlineDel = id => idbTx(STORE, 'readwrite', s => s.delete(id));
+  const offlineKeys = () => idbTx(STORE, 'readonly', s => s.getAllKeys());
   let offlineIds = new Set();
   offlineKeys().then(keys => { offlineIds = new Set(keys); renderPlaylists(); }).catch(() => {});
 
@@ -639,14 +658,21 @@
     setNowPlaying(item.name, 'loading…');
     markPlayingRow();
     try {
-      let src;
+      let src, blob = null;
+      const local = findLocal(item.name); // same file in the chosen local folder
       if (player.mode === 'offline') {
         const rec = await offlineGet(item.id);
-        if (!rec) throw new Error('Not saved on this device yet');
-        if (player.objectUrl) URL.revokeObjectURL(player.objectUrl);
-        src = player.objectUrl = URL.createObjectURL(rec.blob);
+        if (rec) blob = rec.blob;
+        else if (local) blob = await local.getFile();
+        else throw new Error('Not saved on this device yet');
+      } else if (local) {
+        blob = await local.getFile();
       } else {
         src = await getStreamUrl(item.id);
+      }
+      if (blob) {
+        if (player.objectUrl) URL.revokeObjectURL(player.objectUrl);
+        src = player.objectUrl = URL.createObjectURL(blob);
       }
       el.src = src;
       await el.play().catch(() => { /* iPhone may want a tap on play the first time */ });
@@ -724,11 +750,24 @@
   updateOnlineNote();
 
   // =====================================================================
-  // Library — media files in the OneDrive folder
+  // Library — the OneDrive folder plus a local folder, merged by file name
   // =====================================================================
-  let libraryCache = null;
-  const isMedia = it => it.file && (/^(video|audio)\//.test(it.file.mimeType || '') ||
-    /\.(mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(it.name));
+  let libraryCache = null;   // OneDrive media (null = not loaded yet)
+  let odStatus = '';         // '', 'loading', 'ok' or an error message
+  let localFiles = null;     // media found in the local folder (null = none chosen)
+  let localFolderName = '';
+  let currentDirHandle = null;
+  let pendingHandle = null;  // a remembered folder that needs one click to read again
+  let libSource = 'all';
+  let libRows = [];
+  const MEDIA_RE = /\.(mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac)$/i;
+  const isMedia = it => it.file && (/^(video|audio)\//.test(it.file.mimeType || '') || MEDIA_RE.test(it.name));
+  const nameKey = n => (n || '').normalize('NFC').toLowerCase();
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const canPickDir = typeof window.showDirectoryPicker === 'function'; // Chrome and Edge on a computer
+  const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac' };
+  const guessMime = n => MIME[(n.split('.').pop() || '').toLowerCase()] || '';
 
   async function fetchLibrary() {
     let url = `/me/drive/root:/${folderPath()}:/children?$top=200&$select=id,name,size,file,lastModifiedDateTime`;
@@ -741,45 +780,198 @@
       out.push(...data.value.filter(isMedia));
       url = data['@odata.nextLink'] || null;
     }
-    out.sort((a, b) => (b.lastModifiedDateTime || '').localeCompare(a.lastModifiedDateTime || ''));
     return out.map(it => ({ id: it.id, name: it.name, size: it.size, mime: it.file.mimeType, date: it.lastModifiedDateTime }));
   }
 
+  // ---- Local folder ----
+  function findLocal(name) {
+    if (!localFiles) return null;
+    const k = nameKey(name);
+    return localFiles.find(f => nameKey(f.name) === k) || null;
+  }
+  async function scanDirHandle(dir, prefix = '', depth = 0, out = []) {
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind === 'file' && MEDIA_RE.test(name)) {
+        const f = await h.getFile();
+        out.push({ name, size: f.size, lastModified: f.lastModified, path: prefix + name, getFile: () => h.getFile() });
+      } else if (h.kind === 'directory' && depth < 2 && !name.startsWith('.')) {
+        await scanDirHandle(h, prefix + name + '/', depth + 1, out); // looks two folders deep
+      }
+    }
+    return out;
+  }
+  async function useDirHandle(handle) {
+    currentDirHandle = handle;
+    localFolderName = handle.name;
+    showLocalBar('Reading the folder…');
+    localFiles = await scanDirHandle(handle);
+    showLocalBar();
+    renderLibrary();
+  }
+  function useFileList(list) {
+    const all = [...list];
+    const files = all.filter(f => MEDIA_RE.test(f.name));
+    currentDirHandle = null;
+    localFolderName = (all[0] && all[0].webkitRelativePath) ? all[0].webkitRelativePath.split('/')[0] : 'Chosen files';
+    localFiles = files.map(f => ({ name: f.name, size: f.size, lastModified: f.lastModified,
+      path: f.webkitRelativePath || f.name, getFile: async () => f }));
+    showLocalBar();
+    renderLibrary();
+  }
+  function showLocalBar(status) {
+    const label = $('localLabel');
+    if (status) label.textContent = status;
+    else if (localFiles) label.textContent = `📁 ${localFolderName} · ${localFiles.length} media file${localFiles.length === 1 ? '' : 's'}`;
+    else if (pendingHandle) label.textContent = `📁 ${pendingHandle.name} — click Reconnect to read it again`;
+    else label.textContent = isIOS ? 'No local files chosen' : 'No local folder chosen';
+    $('pickFolderBtn').textContent = pendingHandle && !localFiles ? 'Reconnect'
+      : localFiles ? 'Change' : (isIOS ? 'Choose files' : 'Choose local folder');
+    $('clearFolderBtn').style.display = (localFiles || pendingHandle) ? '' : 'none';
+  }
+  $('pickFolderBtn').addEventListener('click', async () => {
+    if (pendingHandle && !localFiles) {
+      try {
+        if (await pendingHandle.requestPermission({ mode: 'read' }) === 'granted') {
+          const h = pendingHandle; pendingHandle = null; await useDirHandle(h); return;
+        }
+      } catch { /* fall through to a new pick */ }
+      pendingHandle = null;
+    }
+    if (canPickDir) {
+      try {
+        const handle = await window.showDirectoryPicker({ id: 'zvl-media', mode: 'read' });
+        await idbTx(HANDLES, 'readwrite', s => s.put({ id: 'localFolder', handle })).catch(() => {});
+        await useDirHandle(handle);
+      } catch (err) { if (err.name !== 'AbortError') toast('Could not open the folder: ' + err.message); }
+    } else {
+      (isIOS ? $('filesInput') : $('folderInput')).click();
+    }
+  });
+  for (const id of ['folderInput', 'filesInput']) {
+    $(id).addEventListener('change', e => { if (e.target.files.length) useFileList(e.target.files); e.target.value = ''; });
+  }
+  $('clearFolderBtn').addEventListener('click', async () => {
+    localFiles = null; localFolderName = ''; pendingHandle = null; currentDirHandle = null;
+    await idbTx(HANDLES, 'readwrite', s => s.delete('localFolder')).catch(() => {});
+    showLocalBar();
+    renderLibrary();
+  });
+  showLocalBar();
+  // Chrome and Edge remember the chosen folder between visits.
+  (async () => {
+    if (!canPickDir) return;
+    try {
+      const rec = await idbTx(HANDLES, 'readonly', s => s.get('localFolder'));
+      if (!rec || !rec.handle) return;
+      if (await rec.handle.queryPermission({ mode: 'read' }) === 'granted') await useDirHandle(rec.handle);
+      else { pendingHandle = rec.handle; showLocalBar(); }
+    } catch { /* nothing remembered */ }
+  })();
+
+  // ---- Merged list ----
+  const rowId = r => (r.od ? r.od.id : 'local:' + nameKey(r.name));
+  function mergeLibrary() {
+    const rows = new Map();
+    for (const it of (libraryCache || [])) {
+      rows.set(nameKey(it.name), { name: it.name, size: it.size, date: it.date ? Date.parse(it.date) : 0, od: it, local: null });
+    }
+    for (const f of (localFiles || [])) {
+      const row = rows.get(nameKey(f.name));
+      if (row) { if (!row.local) row.local = f; }
+      else rows.set(nameKey(f.name), { name: f.name, size: f.size, date: f.lastModified || 0, od: null, local: f });
+    }
+    let list = [...rows.values()];
+    if (libSource === 'onedrive') list = list.filter(r => r.od);
+    if (libSource === 'local') list = list.filter(r => r.local);
+    return list.sort((a, b) => b.date - a.date);
+  }
+
   async function loadLibrary(force = false) {
-    const box = $('libraryList');
-    if (!account) { box.innerHTML = `<div class="empty">Connect OneDrive to see the videos and songs you've synced.</div>`; return; }
-    if (!navigator.onLine) { box.innerHTML = `<div class="empty">You're offline. Open an offline playlist to play what's saved on this device.</div>`; return; }
-    if (libraryCache && !force) { renderLibrary(); return; }
-    box.innerHTML = `<div class="empty"><span class="spin"></span> Loading your OneDrive…</div>`;
-    try { libraryCache = await fetchLibrary(); renderLibrary(); }
-    catch (err) { box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+    if (account && navigator.onLine && (force || !libraryCache)) {
+      odStatus = 'loading';
+      renderLibrary();
+      try { libraryCache = await fetchLibrary(); odStatus = 'ok'; }
+      catch (err) { odStatus = err.message; }
+    }
+    if (force && currentDirHandle) { try { await useDirHandle(currentDirHandle); } catch { /* folder gone */ } }
+    renderLibrary();
   }
   $('refreshLibBtn').addEventListener('click', () => loadLibrary(true));
+  document.querySelectorAll('.src-pill').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.src-pill').forEach(x => x.classList.toggle('active', x === btn));
+    libSource = btn.dataset.src;
+    renderLibrary();
+  }));
 
   function renderLibrary() {
     const box = $('libraryList');
-    if (!libraryCache.length) {
-      box.innerHTML = `<div class="empty">Nothing in “${esc(CFG.folder)}” yet. Download a video, then tap <b>Sync to OneDrive</b>.</div>`;
+    let note = '';
+    if (libSource !== 'local') {
+      if (!account) note = 'Connect OneDrive to include your synced files.';
+      else if (!navigator.onLine) note = "You're offline — OneDrive files can't be listed right now.";
+      else if (odStatus === 'loading') note = '<span class="spin"></span> Loading OneDrive…';
+      else if (odStatus && odStatus !== 'ok') note = esc(odStatus);
+    }
+    const noteHtml = note ? `<p class="pl-info">${note}</p>` : '';
+    libRows = mergeLibrary();
+    if (!libRows.length) {
+      let msg;
+      if (libSource === 'local') msg = localFiles ? 'No videos or songs in this folder.' : 'Choose the folder where your downloads are saved.';
+      else if (libSource === 'onedrive') msg = `Nothing in “${esc(CFG.folder)}” yet. Download a video, then tap <b>Sync to OneDrive</b>.`;
+      else msg = 'Nothing yet. Sync downloads to OneDrive, or choose the local folder where they are saved.';
+      box.innerHTML = noteHtml + (odStatus === 'loading' && libSource !== 'local' ? '' : `<div class="empty">${msg}</div>`);
       return;
     }
-    box.innerHTML = libraryCache.map((it, i) => `
-      <div class="list-row" data-row-id="${escAttr(it.id)}" data-list="library">
-        <div class="row-main">
-          <div class="row-title">${esc(it.name)}</div>
-          <div class="row-meta">${isAudioName(it.name) ? 'Audio' : 'Video'} · ${fmtSize(it.size)}${offlineIds.has(it.id) ? '<span class="badge local">on device</span>' : ''}</div>
-        </div>
-        <div class="row-actions">
-          <button class="small-btn" data-act="lib-play" data-i="${i}">▶ Play</button>
-          <button class="small-btn ghost" data-act="lib-add" data-i="${i}">+ Playlist</button>
-        </div>
-      </div>`).join('');
+    box.innerHTML = noteHtml + libRows.map((r, i) => {
+      const where = (r.od ? '<span class="badge cloud">OneDrive</span>' : '') + (r.local ? '<span class="badge local">Local</span>' : '');
+      const saved = r.od && offlineIds.has(r.od.id) ? '<span class="badge saved">saved offline</span>' : '';
+      const upload = !r.od && account ? `<button class="small-btn blue" data-act="lib-upload" data-i="${i}">↑ OneDrive</button>` : '';
+      const add = (r.od || account) ? `<button class="small-btn ghost" data-act="lib-add" data-i="${i}">+ Playlist</button>` : '';
+      return `
+        <div class="list-row" data-row-id="${escAttr(rowId(r))}" data-list="library">
+          <div class="row-main">
+            <div class="row-title">${esc(r.name)}</div>
+            <div class="row-meta">${isAudioName(r.name) ? 'Audio' : 'Video'} · ${fmtSize(r.size)}${where}${saved}</div>
+          </div>
+          <div class="row-actions">
+            <button class="small-btn" data-act="lib-play" data-i="${i}">▶ Play</button>${upload}${add}
+          </div>
+        </div>`;
+    }).join('');
     markPlayingRow();
   }
-  $('libraryList').addEventListener('click', e => {
-    const b = e.target.closest('button[data-act]'); if (!b) return;
-    const it = libraryCache[Number(b.dataset.i)]; if (!it) return;
-    if (b.dataset.act === 'lib-play') playQueue([it], 0, 'online', 'Library');
-    if (b.dataset.act === 'lib-add') openPicker(it);
+
+  // Playlists point at OneDrive files (so every device sees them): a local-only file is uploaded first.
+  async function uploadLocal(r, btn) {
+    btn.disabled = true;
+    try {
+      const file = await r.local.getFile();
+      const item = await uploadToOneDrive(file, r.name, pct => { btn.textContent = `${pct}%`; });
+      const od = { id: item.id, name: item.name, size: item.size,
+        mime: (item.file && item.file.mimeType) || guessMime(item.name), date: item.lastModifiedDateTime };
+      libraryCache = [od, ...(libraryCache || [])];
+      toast('Uploaded to OneDrive');
+      renderLibrary();
+      return od;
+    } catch (err) {
+      toast('Upload failed: ' + err.message);
+      renderLibrary();
+      return null;
+    }
+  }
+
+  $('libraryList').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
+    const r = libRows[Number(b.dataset.i)]; if (!r) return;
+    if (b.dataset.act === 'lib-play') {
+      const item = r.od ? { ...r.od } : { id: rowId(r), name: r.name, size: r.size, mime: guessMime(r.name) };
+      playQueue([item], 0, 'online', r.local ? 'Local' : 'OneDrive');
+    }
+    if (b.dataset.act === 'lib-upload') await uploadLocal(r, b);
+    if (b.dataset.act === 'lib-add') {
+      const od = r.od || await uploadLocal(r, b);
+      if (od) openPicker(od);
+    }
   });
 
   // =====================================================================
@@ -889,11 +1081,12 @@
 
   function playPlaylist(pl, index) {
     if (!pl.items.length) return;
-    if (pl.mode === 'offline' && !pl.items.some(i => offlineIds.has(i.id))) {
+    const playableHere = pl.items.some(i => offlineIds.has(i.id) || findLocal(i.name));
+    if (pl.mode === 'offline' && !playableHere) {
       toast('Nothing saved on this device yet — wait for the offline download');
       return;
     }
-    if (pl.mode === 'online' && !navigator.onLine) { toast("You're offline — switch this playlist to Offline first"); return; }
+    if (pl.mode === 'online' && !navigator.onLine && !playableHere) { toast("You're offline — switch this playlist to Offline first"); return; }
     playQueue(pl.items, index, pl.mode, pl.name, pl.id);
   }
 
@@ -931,7 +1124,8 @@
       ${pl.items.length ? pl.items.map((it, i) => {
         let badge;
         if (busy[it.id] != null) badge = `<span class="badge busy" id="st-${escAttr(it.id)}">saving ${busy[it.id]}%</span>`;
-        else if (offlineIds.has(it.id)) badge = '<span class="badge local">on device</span>';
+        else if (offlineIds.has(it.id)) badge = '<span class="badge saved">saved offline</span>';
+        else if (findLocal(it.name)) badge = '<span class="badge local">local</span>';
         else badge = pl.mode === 'offline' ? '<span class="badge busy">not saved</span>' : '<span class="badge cloud">onedrive</span>';
         return `
           <div class="list-row" data-row-id="${escAttr(it.id)}" data-list="${escAttr(pl.id)}">
@@ -1301,6 +1495,7 @@
         c.syncProgress = pct; renderCard(idx);
       });
       c.status = 'done'; c.synced = true;
+      libraryCache = null; // list it again next time the Library opens
       if (item) c.driveItem = { id: item.id, name: item.name, size: item.size, mime: item.file && item.file.mimeType };
       renderCard(idx);
       toast('Synced to OneDrive');
