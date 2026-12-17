@@ -1,454 +1,1335 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <title>StreamSaver</title>
-    <style>
-:root {
-    --primary: #6366f1;
-    --bg: #0f172a;
-    --sidebar-bg: #1e293b;
-    --card-bg: #1e293b;
-    --text: #f8fafc;
-    --text-muted: #94a3b8;
-    --border: #334155;
-    --overlay: rgba(15, 23, 42, 0.95);
- }
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ZacVideoLoader">
+<title>ZacVideoLoader</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!-- MSAL.js — Microsoft's own sign-in library for browser apps (PKCE, no secret needed) -->
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3/lib/msal-browser.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f1eb; --fg: #3a3a38; --accent: #e85d2a; --accent-hover: #d04e1f;
+    --muted: #9c9889; --card: #fff; --card-border: #e2ded6;
+    --success: #2d8a4e; --error: #c43d3d; --onedrive: #0078d4; --radius: 14px;
+    --shimmer: linear-gradient(90deg, #ebe8e2 25%, #f0ede7 50%, #ebe8e2 75%);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Mono', monospace; background: var(--bg); color: var(--fg); min-height: 100vh; overflow-x: hidden; }
+  button { font-family: 'DM Mono', monospace; }
+  .page { max-width: 640px; margin: 0 auto; padding: 40px 20px 90px; }
+  .brand-row { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 28px; }
+  .brand h1 { font-family: 'Instrument Serif', serif; font-size: 3rem; font-weight: 400; letter-spacing: -0.03em; line-height: 1; }
+  .brand h1 em { font-style: italic; color: var(--accent); }
+  .brand p { margin-top: 8px; font-size: 0.72rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+  .icon-btn { width: 38px; height: 38px; border-radius: 10px; border: 1.5px solid var(--card-border); background: var(--card); cursor: pointer; display: flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; }
+  .icon-btn svg { width: 18px; height: 18px; }
 
- body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    background-color: var(--bg);
-    color: var(--text);
-    margin: 0;
-    padding: 0;
-    height: 100vh;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
- }
+  .od-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1.5px solid var(--card-border); border-radius: 10px; background: var(--card); margin-bottom: 14px; font-size: 0.75rem; }
+  .od-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .od-dot.on { background: var(--success); }
+  .od-status { flex: 1; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .od-connect-btn { padding: 7px 12px; border: none; border-radius: 8px; background: var(--onedrive); color: #fff; font-size: 0.7rem; font-weight: 500; cursor: pointer; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; }
+  .od-connect-btn.disconnect { background: var(--fg); }
+  .offline-note { display: none; font-size: .7rem; color: var(--accent); margin: -6px 0 12px; }
+  .offline-note.show { display: block; }
 
- /* --- Sidebar (FIXED LAYOUT) --- */
-.sidebar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 280px;
-    height: 100%;
-    background-color: var(--sidebar-bg);
-    border-right: 1px solid var(--border);
-    padding: 20px;
-    z-index: 1000;
-    transform: translateX(-100%); /* Hidden by default */
-    transition: transform 0.3s ease-in-out;
-    display: flex;
-    flex-direction: column;
-    box-shadow: 5px 0 15px rgba(0,0,0,0.5);
- }
+  .tabs { display: flex; gap: 4px; margin-bottom: 18px; border: 1.5px solid var(--card-border); border-radius: 10px; padding: 4px; background: var(--card); }
+  .tab { flex: 1; padding: 9px 4px; border: none; background: transparent; border-radius: 7px; font-size: .72rem; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); cursor: pointer; }
+  .tab.active { background: var(--fg); color: var(--bg); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
 
-.sidebar.active {
-    transform: translateX(0); /* Open when active */
- }
+  /* Player */
+  .player { display: none; position: sticky; top: 8px; z-index: 20; border: 1.5px solid var(--card-border); border-radius: var(--radius); background: var(--card); padding: 10px; margin-bottom: 16px; box-shadow: 0 6px 20px rgba(0,0,0,.06); }
+  .player.open { display: block; }
+  .player video { width: 100%; max-height: 240px; border-radius: 8px; background: #000; display: block; }
+  .player video.hidden { display: none; }
+  .audio-face { display: none; align-items: center; justify-content: center; text-align: center; padding: 0 14px; line-height: 1.5; height: 70px; border-radius: 8px; background: rgba(232,93,42,.08); color: var(--accent); font-size: .72rem; letter-spacing: .04em; text-transform: uppercase; gap: 8px; }
+  .audio-face.show { display: flex; }
+  .player-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  .now-playing { flex: 1; min-width: 0; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .now-playing small { color: var(--muted); }
+  .bg-toggle { display: flex; align-items: center; gap: 6px; font-size: .66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; margin-top: 8px; cursor: pointer; user-select: none; }
+  .bg-toggle input { accent-color: var(--accent); }
 
-.sidebar-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 20px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--border);
- }
+  /* Download tab (original flow) */
+  textarea { width: 100%; padding: 16px 18px; border: 1.5px solid var(--card-border); border-radius: var(--radius); background: var(--card); color: var(--fg); font-family: 'DM Mono', monospace; font-size: 0.86rem; outline: none; resize: none; min-height: 56px; margin-bottom: 6px; }
+  textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(232,93,42,.08); }
+  textarea::placeholder { color: var(--muted); }
+  .hint { font-size: .68rem; color: var(--muted); margin-bottom: 16px; }
+  .controls { display: flex; gap: 10px; margin-bottom: 6px; align-items: center; }
+  .pill-group { display: flex; border: 1.5px solid var(--card-border); border-radius: 10px; overflow: hidden; background: var(--card); }
+  .pill { padding: 9px 16px; font-size: .74rem; border: none; background: transparent; color: var(--muted); cursor: pointer; letter-spacing: .03em; text-transform: uppercase; }
+  .pill.active { background: var(--fg); color: var(--bg); }
+  .fetch-btn { flex: 1; padding: 10px 20px; border: none; border-radius: 10px; background: var(--accent); color: #fff; font-size: .8rem; font-weight: 500; cursor: pointer; letter-spacing: .04em; text-transform: uppercase; }
+  .fetch-btn:disabled { opacity: .5; cursor: not-allowed; }
+  .cards { margin-top: 20px; }
+  .card { display: flex; gap: 14px; border: 1.5px solid var(--card-border); border-radius: var(--radius); background: var(--card); padding: 14px; margin-bottom: 10px; animation: slideUp .4s cubic-bezier(.16,1,.3,1); }
+  @keyframes slideUp { from { opacity:0; transform:translateY(12px);} to { opacity:1; transform:translateY(0);} }
+  .card-thumb { width: 120px; min-width: 120px; height: 80px; border-radius: 8px; overflow: hidden; background: var(--card-border); flex-shrink: 0; }
+  .card-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .card-thumb .no-thumb { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .card-thumb .no-thumb svg { width: 28px; height: 28px; opacity: .5; }
+  .card-thumb.loading { background: var(--shimmer); background-size: 200% 100%; animation: shimmer 1.5s infinite; }
+  .skeleton-line { height: 12px; border-radius: 4px; background: var(--shimmer); background-size: 200% 100%; animation: shimmer 1.5s infinite; margin-bottom: 6px; }
+  .skeleton-line.short { width: 40%; height: 10px; }
+  .skeleton-line.medium { width: 75%; }
+  @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+  .card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+  .card-title { font-family: 'Instrument Serif', serif; font-size: 1rem; line-height: 1.3; margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-meta { font-size: .66rem; color: var(--muted); letter-spacing: .03em; text-transform: uppercase; margin-bottom: 8px; }
+  .card-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .card-dl-btn, .small-btn { padding: 6px 12px; border: none; border-radius: 7px; background: var(--fg); color: var(--bg); font-size: .68rem; font-weight: 500; cursor: pointer; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; }
+  .card-dl-btn:disabled, .small-btn:disabled { opacity: .4; cursor: not-allowed; }
+  .card-dl-btn.done { background: var(--success); color: #fff; }
+  .card-dl-btn.onedrive, .small-btn.blue { background: var(--onedrive); color: #fff; }
+  .card-dl-btn.synced { background: var(--success); color: #fff; }
+  .small-btn.ghost { background: transparent; color: var(--muted); border: 1.5px solid var(--card-border); }
+  .small-btn.accent { background: var(--accent); color: #fff; }
+  .card-status { font-size: .66rem; color: var(--muted); }
+  .card-status.downloading, .card-status.syncing { color: var(--accent); }
+  .card-status.done { color: var(--success); }
+  .card-status.error { color: var(--error); }
+  .q-chip { padding: 4px 10px; border: 1.5px solid var(--card-border); border-radius: 6px; background: transparent; color: var(--muted); font-size: .64rem; cursor: pointer; }
+  .q-chip.active { border-color: var(--fg); color: var(--fg); background: rgba(26,26,24,.04); }
+  .card.card-error { border-color: rgba(196,61,61,.2); background: rgba(196,61,61,.03); }
+  .card-error-icon { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(196,61,61,.08); color: var(--error); }
+  .card-error-icon svg { width: 24px; height: 24px; }
+  .card-error-msg { font-size: .7rem; color: var(--error); margin-top: 2px; line-height: 1.4; }
+  .card-error-url { font-size: .64rem; color: var(--muted); word-break: break-all; margin-top: 4px; }
+  .dl-all-bar { display: flex; gap: 10px; margin-top: 16px; }
+  .dl-all-btn { flex: 1; padding: 12px; border: none; border-radius: 10px; background: var(--fg); color: var(--bg); font-size: .78rem; font-weight: 500; cursor: pointer; letter-spacing: .04em; text-transform: uppercase; }
+  .dl-all-btn.onedrive { background: var(--onedrive); }
+  .dl-all-btn:disabled { opacity: .4; cursor: not-allowed; }
+  .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .6s linear infinite; vertical-align: middle; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 
-.close-btn {
-    background: none;
-    border: none;
-    color: var(--text);
-    font-size: 1.5rem;
-    cursor: pointer;
- }
+  /* Library & playlists */
+  .section-head { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+  .section-head h2 { flex: 1; font-family: 'Instrument Serif', serif; font-size: 1.5rem; font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .section-head input { flex: 1; min-width: 0; padding: 10px 12px; border: 1.5px solid var(--card-border); border-radius: 10px; font-family: 'DM Mono', monospace; font-size: .8rem; background: var(--card); color: var(--fg); outline: none; }
+  .section-head input:focus { border-color: var(--accent); }
+  .list-row { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border: 1.5px solid var(--card-border); border-radius: 12px; background: var(--card); margin-bottom: 8px; }
+  .list-row.playing { border-color: var(--accent); }
+  .row-num { font-size: .66rem; color: var(--muted); width: 18px; text-align: right; flex-shrink: 0; }
+  .row-main { flex: 1; min-width: 0; }
+  .row-title { font-family: 'Instrument Serif', serif; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-meta { font-size: .62rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; margin-top: 2px; }
+  .row-actions { display: flex; gap: 5px; flex-shrink: 0; }
+  .badge { display: inline-block; font-size: .58rem; padding: 2px 7px; border-radius: 20px; text-transform: uppercase; letter-spacing: .03em; margin-left: 4px; }
+  .badge.local { background: rgba(45,138,78,.12); color: var(--success); }
+  .badge.cloud { background: rgba(0,120,212,.1); color: var(--onedrive); }
+  .badge.busy { background: rgba(232,93,42,.1); color: var(--accent); }
+  .empty { text-align: center; color: var(--muted); font-size: .74rem; line-height: 1.6; padding: 28px 14px; border: 1.5px dashed var(--card-border); border-radius: 12px; }
+  .pl-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .pl-info { font-size: .68rem; color: var(--muted); margin-bottom: 12px; line-height: 1.5; }
+  .sync-note { font-size: .64rem; color: var(--muted); margin-top: 10px; text-align: right; }
 
-.sidebar-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    flex: 1;
-    overflow-y: auto;
- }
+  .footer { margin-top: 44px; text-align: center; font-size: .64rem; color: var(--muted); letter-spacing: .05em; text-transform: uppercase; line-height: 1.8; }
 
-.fav-item {
-    padding: 12px;
-    margin-bottom: 5px;
-    border-radius: 6px;
-    background: rgba(255,255,255,0.05);
-    cursor: pointer;
-    font-size: 0.9rem;
-    border: 1px solid transparent;
- }
+  /* Modals */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+  .modal-backdrop.open { display: flex; }
+  .modal { width: 100%; max-width: 420px; max-height: 90vh; overflow-y: auto; background: var(--card); border-radius: var(--radius); padding: 22px; border: 1.5px solid var(--card-border); }
+  .modal h2 { font-family: 'Instrument Serif', serif; font-size: 1.5rem; font-weight: 400; margin-bottom: 14px; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: .66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+  .field input, .field select { width: 100%; padding: 9px 12px; border: 1.5px solid var(--card-border); border-radius: 8px; font-family: 'DM Mono', monospace; font-size: .8rem; background: var(--bg); color: var(--fg); }
+  .field small { display: block; margin-top: 4px; color: var(--muted); font-size: .63rem; }
+  .modal-actions { display: flex; gap: 10px; margin-top: 16px; }
+  .modal-actions button { flex: 1; padding: 10px; border: none; border-radius: 8px; font-size: .76rem; cursor: pointer; letter-spacing: .03em; text-transform: uppercase; }
+  .btn-save { background: var(--accent); color: #fff; }
+  .btn-cancel { background: var(--card-border); color: var(--fg); }
+  .picker-item { display: flex; justify-content: space-between; width: 100%; text-align: left; padding: 11px 12px; margin-bottom: 6px; border: 1.5px solid var(--card-border); border-radius: 10px; background: var(--bg); color: var(--fg); font-size: .8rem; cursor: pointer; }
+  .picker-item span { color: var(--muted); font-size: .66rem; }
+  .picker-sub { font-size: .7rem; color: var(--muted); margin-bottom: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.fav-item:active {
-    background: rgba(99, 102, 241, 0.2);
-    border-color: var(--primary);
-    color: var(--primary);
- }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: .74rem; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 60; max-width: 90vw; text-align: center; }
+  .toast.show { opacity: 1; }
 
- /* --- Main Content --- */
- main {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 20px;
-    padding-top: 40px; /* Space for hamburger menu */
-    overflow-y: auto;
-    width: 100%;
-    max-width: 1000px;
-    margin: 0 auto;
- }
-
-.mobile-header {
-    position: absolute;
-    top: 10px;
-    left: 15px;
-    z-index: 1001;
- }
-
- /* --- Inputs --- */
-.input-wrapper {
-    width: 100%;
-    display: flex;
-    gap: 10px;
-    margin-bottom: 20px;
- }
-
- input {
-    flex: 1;
-    padding: 12px 16px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--text);
-    font-size: 1em;
-    outline: none;
- }
-
- button {
-    padding: 0 24px;
-    border-radius: 8px;
-    border: none;
-    background: var(--primary);
-    color: white;
-    font-weight: 600;
-    font-size: 1em;
-    cursor: pointer;
- }
-
- button:active { transform: scale(0.98); }
-
- /* --- Audio Warning --- */
-#audioWarning {
-    margin-bottom: 15px;
-    padding: 10px;
-    background: rgba(239, 68, 68, 0.2);
-    border: 1px solid #ef4444;
-    border-radius: 6px;
-    color: #ef4444;
-    font-size: 0.85rem;
-    width: 100%;
-    text-align: center;
-    display: none;
- }
-
- /* --- Video Player --- */
-.video-wrapper {
-    width: 100%;
-    background: black;
-    border-radius: 12px;
-    overflow: hidden;
-    margin-bottom: 20px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    display: none;
- }
-
- video {
-    width: 100%;
-    height: auto;
-    max-height: 70vh;
- }
-
- /* --- Controls --- */
-.info-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-    gap: 10px;
-    background: var(--card-bg);
-    padding: 15px;
-    border-radius: 12px;
-    width: 100%;
-    margin-bottom: 15px;
-    text-align: center;
-    border: 1px solid var(--border);
-}
-
-.info-item label { display: block; font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px; }
-.info-item div { font-weight: 600; font-size: 0.9rem; word-break: break-word; }
-
-.stream-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    width: 100%;
- }
-
-.stream-btn {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 12px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 6px;
-    cursor: pointer;
-    text-align: left;
- }
-
-.stream-btn:active { background: rgba(99, 102, 241, 0.1); }
-
-.check-icon { opacity: 0; }
-.stream-btn.selected { border-color: var(--primary); background: rgba(99, 102, 241, 0.15); }
-.stream-btn.selected.check-icon { opacity: 1; }
-
- /* --- Status --- */
- #status {
-    min-height: 24px;
-    margin-top: 10px;
-    font-size: 0.9rem;
-    color: var(--text-muted);
- }
-
- /* --- Menu Button --- */
-.hamburger {
-    background: none;
-    border: none;
-    color: var(--text);
-    font-size: 1.5rem;
-    padding: 5px;
-    z-index: 1002;
- }
-
-    </style>
+  @media (max-width: 500px) {
+    .brand h1 { font-size: 2.3rem; }
+    .page { padding: 28px 14px 80px; }
+    .card { flex-direction: column; gap: 10px; }
+    .card-thumb { width: 100%; min-width: unset; height: 160px; }
+    .card-title { white-space: normal; }
+    .controls { flex-wrap: wrap; }
+    .fetch-btn { width: 100%; }
+    .list-row { flex-wrap: wrap; }
+    .row-actions { width: 100%; justify-content: flex-end; }
+  }
+</style>
 </head>
 <body>
-
-    <!-- Mobile Menu Button -->
-    <button class="hamburger" onclick="toggleSidebar()">☰</button>
-
-    <!-- Sidebar (Overlay) -->
-    <div class="sidebar" id="sidebar">
-    <div class="sidebar-header">
-    <h3>Favorites</h3>
-    <button class="close-btn" onclick="toggleSidebar()">×</button>
+<div class="page">
+  <div class="brand-row">
+    <div class="brand">
+      <h1>Zac<em>Video</em>Loader</h1>
+      <p>Video &amp; audio · OneDrive · Playlists</p>
     </div>
-    <ul class="sidebar-list" id="favList">
-    <li style="color:var(--text-muted); text-align:center; padding:10px;">No saved links yet.</li>
-    </ul>
-   </div>
+    <button class="icon-btn" id="settingsBtn" title="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </div>
 
-    <main>
-    <h1 style="color:var(--primary); font-size:1.8rem; margin:0;">StreamSaver</h1>
-  
-    <div class="input-wrapper">
-    <input type="url" id="urlInput" placeholder="Paste YouTube URL...">
-    <button onclick="processUrl()">Get</button>
-   </div>
+  <div class="od-bar">
+    <span class="od-dot" id="odDot"></span>
+    <span class="od-status" id="odStatus">OneDrive not connected</span>
+    <button class="od-connect-btn" id="odConnectBtn">Connect OneDrive</button>
+  </div>
+  <p class="offline-note" id="offlineNote">You're offline — offline playlists still play.</p>
 
-    <div id="audioWarning">⚠️ Note: Supports video only (YouTube).</div>
-    <div id="mainStatus"></div>
-
-    <!-- Player -->
-    <div class="video-wrapper" id="videoWrapper">
-    <video id="videoPlayer" webkit-playsinline playsinline></video>
-   </div>
-
-    <!-- Download Options -->
-    <div id="downloadSection" style="width:100%; display:none;">
-    <div style="margin-bottom:10px; font-weight:bold; color:var(--text-muted); font-size:0.9rem;">Select Quality:</div>
-    <div class="stream-list" id="streamList"></div>
-  
-    <div style="margin-top:20px; text-align:center;">
-    <button onclick="downloadSelected()" style="width:100%; background:#4ade80; font-size:1.1rem; padding:15px; border-radius:8px;">Download MP4</button>
+  <!-- Player (shared by library and playlists) -->
+  <div class="player" id="player">
+    <video id="videoEl" playsinline webkit-playsinline controls preload="metadata"></video>
+    <div class="audio-face" id="audioFace">♪ Background mode — keeps playing with the screen off</div>
+    <audio id="audioEl" controls preload="metadata" style="width:100%;margin-top:8px;display:none"></audio>
+    <div class="player-bar">
+      <button class="small-btn ghost" id="prevBtn" title="Previous">◀◀</button>
+      <div class="now-playing" id="nowPlaying">—</div>
+      <button class="small-btn ghost" id="nextBtn" title="Next">▶▶</button>
+      <button class="small-btn ghost" id="closePlayerBtn" title="Close">✕</button>
     </div>
+    <label class="bg-toggle"><input type="checkbox" id="bgToggle"> Background mode (sound only, keeps playing when the iPhone is locked)</label>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="download">Download</button>
+    <button class="tab" data-tab="library">Library</button>
+    <button class="tab" data-tab="playlists">Playlists</button>
+  </div>
+
+  <!-- DOWNLOAD -->
+  <section class="tab-panel active" id="tab-download">
+    <textarea id="urls" placeholder="Paste one or more URLs..." rows="2"></textarea>
+    <p class="hint">Multiple links? Separate with spaces, commas, or newlines. Needs your Mac running ZacVideoLoader.</p>
+    <div class="controls">
+      <div class="pill-group">
+        <button class="pill fmt-pill active" data-format="video">MP4</button>
+        <button class="pill fmt-pill" data-format="audio">MP3</button>
+      </div>
+      <button class="fetch-btn" id="goBtn">Fetch</button>
     </div>
-   </main>
+    <div id="cards" class="cards"></div>
+  </section>
+
+  <!-- LIBRARY -->
+  <section class="tab-panel" id="tab-library">
+    <div class="section-head">
+      <h2>Library</h2>
+      <button class="small-btn ghost" id="refreshLibBtn">Refresh</button>
+    </div>
+    <div id="libraryList"></div>
+  </section>
+
+  <!-- PLAYLISTS -->
+  <section class="tab-panel" id="tab-playlists">
+    <div id="playlistsView">
+      <div class="section-head">
+        <input id="newPlName" placeholder="New playlist name" maxlength="80">
+        <button class="small-btn accent" id="createPlBtn">Create</button>
+      </div>
+      <div id="playlistsList"></div>
+    </div>
+    <div id="playlistDetail" style="display:none"></div>
+    <p class="sync-note" id="syncNote"></p>
+  </section>
+
+  <div class="footer">
+    Backend: <span id="apiBaseLabel"></span><br>
+    OneDrive folder: <span id="folderLabel"></span>
+  </div>
+</div>
+
+<!-- Add-to-playlist modal -->
+<div class="modal-backdrop" id="pickerBackdrop">
+  <div class="modal">
+    <h2>Add to playlist</h2>
+    <p class="picker-sub" id="pickerItemName"></p>
+    <div id="pickerList"></div>
+    <div class="field" style="margin-top:12px">
+      <label>Or create a new one</label>
+      <input id="pickerNewName" placeholder="Playlist name" maxlength="80">
+    </div>
+    <div class="modal-actions">
+      <button class="btn-cancel" id="pickerCancel">Cancel</button>
+      <button class="btn-save" id="pickerCreate">Create &amp; add</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings modal -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal">
+    <h2>Settings</h2>
+    <div class="field">
+      <label>Backend URL (ZacVideoLoader on your Mac)</label>
+      <input id="cfgApiBase" placeholder="https://your-mac.xxxx.ts.net">
+      <small>Only needed for the Download tab. Library and playlists work from OneDrive alone.</small>
+    </div>
+    <div class="field">
+      <label>Azure AD client ID</label>
+      <input id="cfgClientId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+    </div>
+    <div class="field">
+      <label>Redirect URI</label>
+      <input id="cfgRedirect">
+      <small>Must exactly match a Single-page application redirect URI on the app registration.</small>
+    </div>
+    <div class="field">
+      <label>Account type (authority)</label>
+      <select id="cfgAuthority">
+        <option value="https://login.microsoftonline.com/consumers">Personal Microsoft account only</option>
+        <option value="https://login.microsoftonline.com/common">Personal + work/school accounts (common)</option>
+        <option value="https://login.microsoftonline.com/organizations">Work/school account only</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>OneDrive folder</label>
+      <input id="cfgFolder" placeholder="ReClip Downloads">
+      <small>Where downloads are synced and playlists are stored.</small>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-cancel" id="settingsCancel">Cancel</button>
+      <button class="btn-save" id="settingsSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
 
 <script>
-    // --- State ---
-    let selectedVideoId = '';
-    let streamSelected = false;
-    let streams = {}; // { '1080p': 'url',... }
-    let isDownloading = false;
+  // =====================================================================
+  // Helpers
+  // =====================================================================
+  const $ = id => document.getElementById(id);
+  function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+  function escAttr(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function fmtDur(s) {
+    if (!s) return '';
+    const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+    return `${m}:${sec.toString().padStart(2, '0')}`;
+  }
+  function fmtSize(b) {
+    if (!b && b !== 0) return '';
+    if (b < 1024 * 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
+    if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1)} MB`;
+    return `${(b / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  }
+  let toastTimer;
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const isAudioName = n => /\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(n || '');
 
-    // --- Elements ---
-    const el = {
-    url: document.getElementById('urlInput'),
-    status: document.getElementById('mainStatus'),
-    video: document.getElementById('videoPlayer'),
-    wrapper: document.getElementById('videoWrapper'),
-    downloadSec: document.getElementById('downloadSection'),
-    list: document.getElementById('streamList'),
-    sidebar: document.getElementById('sidebar'),
-    warning: document.getElementById('audioWarning')
+  // =====================================================================
+  // Settings (stored on this device; nothing secret here)
+  // =====================================================================
+  const DEFAULTS = {
+    // GitHub Pages has no backend: set your Mac's Tailscale HTTPS address in Settings.
+    // When the Mac's server shows this page itself, use that same server.
+    apiBase: window.location.hostname.endsWith('github.io') ? ''
+      : (window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:8899'),
+    clientId: '914454bc-3807-4755-9231-59717e23f63e',
+    redirect: window.location.origin + window.location.pathname,
+    // The Azure app is registered for personal Microsoft accounts only.
+    authority: 'https://login.microsoftonline.com/consumers',
+    folder: 'ReClip Downloads',
   };
+  function loadCfg() {
+    try {
+      // Settings saved before the rename were stored under "reclipCfg".
+      const saved = localStorage.getItem('zvlCfg') || localStorage.getItem('reclipCfg') || '{}';
+      return { ...DEFAULTS, ...JSON.parse(saved) };
+    } catch { return { ...DEFAULTS }; }
+  }
+  let CFG = loadCfg();
+  function showCfgLabels() {
+    $('apiBaseLabel').textContent = CFG.apiBase || 'not set — open ⚙ Settings';
+    $('folderLabel').textContent = CFG.folder;
+  }
+  function openSettings() {
+    $('cfgApiBase').value = CFG.apiBase;
+    $('cfgClientId').value = CFG.clientId;
+    $('cfgRedirect').value = CFG.redirect;
+    $('cfgAuthority').value = CFG.authority;
+    $('cfgFolder').value = CFG.folder;
+    $('modalBackdrop').classList.add('open');
+  }
+  function closeSettings() { $('modalBackdrop').classList.remove('open'); }
+  function saveSettings() {
+    const oldFolder = CFG.folder;
+    CFG = {
+      apiBase: ($('cfgApiBase').value.trim() || DEFAULTS.apiBase).replace(/\/+$/, ''),
+      clientId: $('cfgClientId').value.trim(),
+      redirect: $('cfgRedirect').value.trim() || DEFAULTS.redirect,
+      authority: $('cfgAuthority').value,
+      folder: ($('cfgFolder').value.trim() || DEFAULTS.folder).replace(/^\/+|\/+$/g, ''),
+    };
+    localStorage.setItem('zvlCfg', JSON.stringify(CFG));
+    closeSettings();
+    showCfgLabels();
+    initMsal();
+    if (oldFolder !== CFG.folder) { libraryCache = null; pullPlaylists(); }
+  }
+  $('settingsBtn').addEventListener('click', openSettings);
+  $('settingsCancel').addEventListener('click', closeSettings);
+  $('settingsSave').addEventListener('click', saveSettings);
+  showCfgLabels();
 
-    // --- UI Helpers ---
-    function showStatus(msg, type) {
-    el.status.textContent = msg;
-    el.status.className = type;
+  // =====================================================================
+  // Microsoft sign-in (MSAL) and Graph calls
+  // =====================================================================
+  let msalInstance = null;
+  let msalReady = Promise.resolve();
+  let account = null;
+  const GRAPH = 'https://graph.microsoft.com/v1.0';
+  const GRAPH_SCOPES = ['Files.ReadWrite', 'offline_access', 'User.Read'];
+
+  // An abandoned sign-in (closed pop-up, interrupted redirect) leaves this flag behind
+  // and blocks every later attempt with "interaction_in_progress".
+  function clearStuckInteraction() {
+    for (const store of [sessionStorage, localStorage]) {
+      try { Object.keys(store).filter(k => k.includes('interaction.status')).forEach(k => store.removeItem(k)); }
+      catch { /* storage unavailable */ }
+    }
   }
 
-    function toggleSidebar() {
-    el.sidebar.classList.toggle('active');
+  function setOdUi(connected, label) {
+    $('odDot').classList.toggle('on', connected);
+    $('odStatus').textContent = label;
+    const btn = $('odConnectBtn');
+    btn.textContent = connected ? 'Disconnect' : 'Connect OneDrive';
+    btn.classList.toggle('disconnect', connected);
   }
 
-    // --- Main Processing ---
-    async function processUrl() {
-    const url = el.url.value.trim();
-    if(!url) return showStatus("Enter a URL first.", "error");
-
-    showStatus("Identifying URL...", "loading");
-  
-    // Simple extractor
-    const id = extractID(url);
-    if(!id) return showStatus("Invalid YouTube URL.", "error");
-
-    selectedVideoId = id;
-    el.downloadSec.style.display = 'none';
-    el.wrapper.style.display = 'none';
-    el.warning.style.display = 'block';
-
-   try {
-    // 1. Fetch Streams
-    const data = await fetchStreams(id);
-  
-    // 2. Setup UI
-    el.warning.style.display = 'none'; // Remove warning if API worked
-  
-    el.wrapper.style.display = 'block';
-    el.video.src = data.watchUrl || Object.values(data.streams)[0]?.url;
-  
-    showStatus("Video Loaded. Select Quality below.", "success");
-  
-    // 3. Render Buttons
-    renderButtons(data.streams);
-    el.downloadSec.style.display = 'block';
-    streamSelected = true;
-
-    } catch (e) {
-    console.error(e);
-    showStatus("Error: " + e.message, "error");
-   }
+  function initMsal() {
+    if (typeof msal === 'undefined') { setOdUi(false, 'Sign-in unavailable offline'); return; }
+    if (!CFG.clientId) { setOdUi(false, 'Set a Client ID in Settings first'); return; }
+    msalInstance = new msal.PublicClientApplication({
+      auth: { clientId: CFG.clientId, authority: CFG.authority, redirectUri: CFG.redirect },
+      cache: { cacheLocation: 'localStorage' },
+    });
+    msalReady = msalInstance.initialize()
+      .then(() => msalInstance.handleRedirectPromise())
+      .then(redirectResult => {
+        // Coming back from the Microsoft sign-in page lands here.
+        if (redirectResult && redirectResult.account) msalInstance.setActiveAccount(redirectResult.account);
+        const accounts = msalInstance.getAllAccounts();
+        account = accounts[0] || null;
+        if (account) {
+          setOdUi(true, `Connected as ${account.username}`);
+          pullPlaylists();
+        } else {
+          setOdUi(false, 'OneDrive not connected');
+        }
+      })
+      .catch(err => setOdUi(false, 'Sign-in error: ' + err.message));
   }
 
-    // --- API Logic (Robustness) ---
-    async function fetchStreams(id) {
-    // List of minimal Piped instances as fallbacks
-    const apis = [
-    'https://pipedapi.kavin.rocks',
-    'https://api.piped.video',
-    'https://piped-instances.m Xxx' // (Optional: Use backup domains)
-  ];
-
-    let lastError = null;
-
-    for (let api of apis) {
-   try {
-    showStatus(`Connecting to API (${api})...`, "loading");
-    const res = await fetch(`${api}/v2/streams/${id}`);
-    if(!res.ok) throw new Error("API Status " + res.status);
-    return await res.json();
-    } catch (err) {
-    lastError = err;
-    console.warn("API Fail:", err);
-    continue;
-   }
-  }
-
-    throw new Error("ERR_API: All connections failed. " + lastError.message);
-  }
-
-    function extractID(str) {
-    const reg = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
-    const match = str.match(reg);
-    return (match && match[2].length === 11)? match[2]: null;
-  }
-
-    function renderButtons(streamMap) {
-    el.list.innerHTML = '';
-    if(!streamMap) return;
-
-    // Piped usually provides keys like 'VIDEO~AUDIO' or 1080p
-    // We map them to something readable
-    const keys = Object.keys(streamMap).sort((a,b) => {
-    const valA = parseInt(a) || 0;
-    const valB = parseInt(b) || 0;
-    return valB - valA”; 
+  $('odConnectBtn').addEventListener('click', async () => {
+    if (!msalInstance) { openSettings(); return; }
+    if (account) {
+      await msalInstance.clearCache({ account }); // signs out of this page only
+      account = null; libraryCache = null;
+      setOdUi(false, 'OneDrive not connected');
+      return;
+    }
+    try {
+      await msalReady;
+      // Same-tab sign-in: Safari and iPhone block the cookies a pop-up sign-in needs.
+      try { await msalInstance.loginRedirect({ scopes: GRAPH_SCOPES }); }
+      catch (err) {
+        if (err.errorCode !== 'interaction_in_progress') throw err;
+        clearStuckInteraction();
+        await msalInstance.loginRedirect({ scopes: GRAPH_SCOPES });
+      }
+    } catch (err) { setOdUi(false, 'Sign-in failed: ' + err.message); }
   });
 
-    keys.forEach(key => {
-    const url = streamMap[key];
-    const btn = document.createElement('button');
-    btn.className = 'stream-btn';
-    btn.innerHTML = `<span>${key}</span> <span class="check-icon">✓</span>`;
-  
-    btn.onclick = () => {
-    // Select
-    document.querySelectorAll('.stream-btn').forEach(b => b.classList.remove('selected'));
-    btn.classList.add('selected');
-  
-    // Save for download
-    el.video.src = url;
-    el.video.load(); // Reload video
-    showStatus("Preview updated: " + key, "success");
-  
-    // Update Preview Button Text
-    document.querySelector('button[onclick="downloadSelected()"]').innerText = `Download ${key}`;
-  };
-
-    el.list.appendChild(btn);
-   });
+  async function getGraphToken() {
+    if (!msalInstance || !account) throw new Error('Connect OneDrive first');
+    try {
+      const res = await msalInstance.acquireTokenSilent({ scopes: GRAPH_SCOPES, account });
+      return res.accessToken;
+    } catch (err) {
+      if (!navigator.onLine) throw new Error("You're offline");
+      if (err instanceof msal.InteractionRequiredAuthError) {
+        // The sign-in expired: go to Microsoft and come back (the page reloads).
+        await msalInstance.acquireTokenRedirect({ scopes: GRAPH_SCOPES, account });
+        throw new Error('Signing in again with Microsoft…');
+      }
+      throw err;
+    }
   }
 
-    // --- Download Logic ---
-    async function downloadSelected() {
-    if(isDownloading) return;
-    isDownloading = true;
+  async function graph(path, opts = {}) {
+    const token = await getGraphToken();
+    return fetch(path.startsWith('https://') ? path : GRAPH + path, {
+      ...opts, headers: { Authorization: `Bearer ${token}`, ...(opts.headers || {}) },
+    });
+  }
+  const folderPath = () => CFG.folder.split('/').map(encodeURIComponent).join('/');
 
-    const btn = document.querySelector('button[onclick="downloadSelected()"]');
-    const oldText = btn.innerText;
-    btn.innerText = "Downloading...";
-    btn.disabled = true;
+  // Uploads through a Graph upload session (chunked, any size). Returns the new OneDrive item.
+  async function uploadToOneDrive(blob, filename, onProgress) {
+    const res = await graph(`/me/drive/root:/${folderPath()}/${encodeURIComponent(filename)}:/createUploadSession`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'rename' } }),
+    });
+    if (!res.ok) throw new Error(`Could not start the upload (${res.status})`);
+    const { uploadUrl } = await res.json();
+    const chunkSize = 5 * 1024 * 1024; // 5 MiB, a multiple of 320 KiB as Graph requires
+    const total = blob.size;
+    let start = 0, item = null;
+    while (start < total) {
+      const end = Math.min(start + chunkSize, total) - 1;
+      const put = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Range': `bytes ${start}-${end}/${total}` },
+        body: blob.slice(start, end + 1),
+      });
+      if (!put.ok) throw new Error(`Upload failed (${put.status})`);
+      if (put.status === 200 || put.status === 201) item = await put.json();
+      start = end + 1;
+      if (onProgress) onProgress(Math.round((start / total) * 100));
+    }
+    libraryCache = null;
+    return item;
+  }
 
-   try {
-    // Fallback method for broad compatibility
-    const a = document.createElement('a');
-    a.href = el.video.src;
-    a.download = `${selectedVideoId}.mp4`;
-    a.setAttribute('download', ''); // iOS fix
-    document.body.appendChild(a);
-    a.click();
-   document.body.removeChild(a);
+  async function getStreamUrl(itemId) {
+    const res = await graph(`/me/drive/items/${encodeURIComponent(itemId)}`);
+    if (!res.ok) throw new Error(`File not found in OneDrive (${res.status})`);
+    const data = await res.json();
+    const url = data['@microsoft.graph.downloadUrl'];
+    if (!url) throw new Error('OneDrive gave no playable link for this file');
+    return url;
+  }
 
+  // =====================================================================
+  // Offline storage (IndexedDB on this device)
+  // =====================================================================
+  const DB_NAME = 'zvl-offline', STORE = 'files';
+  let dbPromise = null;
+  function idb() {
+    if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
+      const r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    return dbPromise;
+  }
+  async function idbTx(mode, fn) {
+    const db = await idb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      const req = fn(tx.objectStore(STORE));
+      let out;
+      if (req) req.onsuccess = () => { out = req.result; };
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Storage full or unavailable'));
+    });
+  }
+  const offlineGet = id => idbTx('readonly', s => s.get(id));
+  const offlinePut = rec => idbTx('readwrite', s => s.put(rec));
+  const offlineDel = id => idbTx('readwrite', s => s.delete(id));
+  const offlineKeys = () => idbTx('readonly', s => s.getAllKeys());
+  let offlineIds = new Set();
+  offlineKeys().then(keys => { offlineIds = new Set(keys); renderPlaylists(); }).catch(() => {});
+
+  async function fetchWithProgress(url, mime, onProgress) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+    const total = Number(res.headers.get('Content-Length')) || 0;
+    if (!res.body || !total) { const b = await res.blob(); if (onProgress) onProgress(100); return new Blob([b], { type: mime || b.type }); }
+    const reader = res.body.getReader();
+    const chunks = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      if (onProgress) onProgress(Math.round((got / total) * 100));
+    }
+    return new Blob(chunks, { type: mime || res.headers.get('Content-Type') || '' });
+  }
+
+  async function saveOffline(item, onProgress) {
+    const url = await getStreamUrl(item.id);
+    const blob = await fetchWithProgress(url, item.mime, onProgress);
+    await offlinePut({ id: item.id, name: item.name, mime: item.mime || blob.type, size: blob.size, savedAt: Date.now(), blob });
+    offlineIds.add(item.id);
+  }
+
+  // Deletes copies on this device that no offline playlist needs any more.
+  async function cleanupOffline() {
+    const needed = new Set(playlists.filter(p => p.mode === 'offline').flatMap(p => p.items.map(i => i.id)));
+    for (const id of [...offlineIds]) {
+      if (!needed.has(id)) { await offlineDel(id).catch(() => {}); offlineIds.delete(id); }
+    }
+  }
+
+  async function storageLine() {
+    if (!navigator.storage || !navigator.storage.estimate) return '';
+    try {
+      const { usage, quota } = await navigator.storage.estimate();
+      return `Using ${fmtSize(usage)} of ${fmtSize(quota)} available on this device.`;
+    } catch { return ''; }
+  }
+
+  // =====================================================================
+  // Player — video, or audio in background mode so the iPhone keeps playing locked
+  // =====================================================================
+  const videoEl = $('videoEl'), audioEl = $('audioEl');
+  const player = { queue: [], index: -1, mode: 'online', label: '', playlistId: null, objectUrl: null };
+  let backgroundMode = localStorage.getItem('zvlBackground') === '1';
+  $('bgToggle').checked = backgroundMode;
+
+  const activeEl = () => (backgroundMode ? audioEl : videoEl);
+  function applyPlayerLayout() {
+    videoEl.classList.toggle('hidden', backgroundMode);
+    audioEl.style.display = backgroundMode ? 'block' : 'none';
+    $('audioFace').classList.toggle('show', backgroundMode);
+  }
+  applyPlayerLayout();
+
+  $('bgToggle').addEventListener('change', () => {
+    // Switching keeps the same file and position.
+    const from = activeEl();
+    const pos = from.currentTime, wasPlaying = !from.paused, src = from.currentSrc || from.src;
+    from.pause();
+    backgroundMode = $('bgToggle').checked;
+    localStorage.setItem('zvlBackground', backgroundMode ? '1' : '0');
+    applyPlayerLayout();
+    if (src) {
+      const to = activeEl();
+      to.src = src;
+      to.addEventListener('loadedmetadata', () => { try { to.currentTime = pos; } catch {} }, { once: true });
+      if (wasPlaying) to.play().catch(() => {});
+    }
+  });
+
+  function setNowPlaying(text, sub) {
+    $('nowPlaying').innerHTML = `${esc(text)}${sub ? ` <small>· ${esc(sub)}</small>` : ''}`;
+  }
+
+  async function playQueue(items, index, mode, label, playlistId = null) {
+    Object.assign(player, { queue: items, index: -1, mode, label, playlistId });
+    $('player').classList.add('open');
+    await playIndex(index);
+  }
+
+  async function playIndex(i) {
+    if (i < 0 || i >= player.queue.length) return;
+    player.index = i;
+    const item = player.queue[i];
+    const el = activeEl();
+    setNowPlaying(item.name, 'loading…');
+    markPlayingRow();
+    try {
+      let src;
+      if (player.mode === 'offline') {
+        const rec = await offlineGet(item.id);
+        if (!rec) throw new Error('Not saved on this device yet');
+        if (player.objectUrl) URL.revokeObjectURL(player.objectUrl);
+        src = player.objectUrl = URL.createObjectURL(rec.blob);
+      } else {
+        src = await getStreamUrl(item.id);
+      }
+      el.src = src;
+      await el.play().catch(() => { /* iPhone may want a tap on play the first time */ });
+      setNowPlaying(item.name, `${i + 1}/${player.queue.length}${player.label ? ' · ' + player.label : ''}`);
+      updateMediaSession(item);
     } catch (err) {
-    showStatus("Download failed. Opening in new tab.", "error");
-    window.open(el.video.src, '_blank');
+      setNowPlaying(item.name, err.message);
+      // Skip what can't play and keep the list going.
+      if (i < player.queue.length - 1) setTimeout(() => playIndex(i + 1), 1500);
+    }
+  }
+  const playNext = () => { if (player.index < player.queue.length - 1) playIndex(player.index + 1); };
+  const playPrev = () => {
+    const el = activeEl();
+    if (el.currentTime > 3 || player.index === 0) { el.currentTime = 0; return; }
+    playIndex(player.index - 1);
+  };
+  [videoEl, audioEl].forEach(el => el.addEventListener('ended', playNext));
+  $('nextBtn').addEventListener('click', playNext);
+  $('prevBtn').addEventListener('click', playPrev);
+  $('closePlayerBtn').addEventListener('click', () => {
+    [videoEl, audioEl].forEach(el => { el.pause(); el.removeAttribute('src'); el.load(); });
+    if (player.objectUrl) { URL.revokeObjectURL(player.objectUrl); player.objectUrl = null; }
+    player.queue = []; player.index = -1; player.playlistId = null;
+    setNowPlaying('—');
+    $('player').classList.remove('open');
+    markPlayingRow();
+  });
+
+  // Lock-screen and Control Center controls on iPhone.
+  function updateMediaSession(item) {
+    if (!('mediaSession' in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: item.name.replace(/\.[^.]+$/, ''),
+      artist: 'ZacVideoLoader',
+      album: player.label || '',
+    });
+  }
+  if ('mediaSession' in navigator) {
+    const handlers = {
+      play: () => activeEl().play(),
+      pause: () => activeEl().pause(),
+      nexttrack: playNext,
+      previoustrack: playPrev,
+      seekbackward: d => { activeEl().currentTime = Math.max(0, activeEl().currentTime - (d.seekOffset || 10)); },
+      seekforward: d => { activeEl().currentTime += (d.seekOffset || 10); },
+    };
+    for (const [action, fn] of Object.entries(handlers)) {
+      try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* not supported here */ }
+    }
+  }
+
+  function markPlayingRow() {
+    const current = player.queue[player.index];
+    document.querySelectorAll('[data-row-id]').forEach(row => {
+      const inThisList = row.dataset.list === (player.playlistId || 'library');
+      row.classList.toggle('playing', !!current && inThisList && row.dataset.rowId === current.id);
+    });
+  }
+
+  // =====================================================================
+  // Tabs
+  // =====================================================================
+  function showTab(name) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+    if (name === 'library') loadLibrary();
+    if (name === 'playlists') { renderPlaylists(); pullPlaylists(); }
+  }
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+
+  function updateOnlineNote() { $('offlineNote').classList.toggle('show', !navigator.onLine); }
+  window.addEventListener('online', () => { updateOnlineNote(); pullPlaylists(); });
+  window.addEventListener('offline', updateOnlineNote);
+  updateOnlineNote();
+
+  // =====================================================================
+  // Library — media files in the OneDrive folder
+  // =====================================================================
+  let libraryCache = null;
+  const isMedia = it => it.file && (/^(video|audio)\//.test(it.file.mimeType || '') ||
+    /\.(mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(it.name));
+
+  async function fetchLibrary() {
+    let url = `/me/drive/root:/${folderPath()}:/children?$top=200&$select=id,name,size,file,lastModifiedDateTime`;
+    const out = [];
+    while (url) {
+      const res = await graph(url);
+      if (res.status === 404) return []; // the folder doesn't exist yet
+      if (!res.ok) throw new Error(`Could not list OneDrive (${res.status})`);
+      const data = await res.json();
+      out.push(...data.value.filter(isMedia));
+      url = data['@odata.nextLink'] || null;
+    }
+    out.sort((a, b) => (b.lastModifiedDateTime || '').localeCompare(a.lastModifiedDateTime || ''));
+    return out.map(it => ({ id: it.id, name: it.name, size: it.size, mime: it.file.mimeType, date: it.lastModifiedDateTime }));
+  }
+
+  async function loadLibrary(force = false) {
+    const box = $('libraryList');
+    if (!account) { box.innerHTML = `<div class="empty">Connect OneDrive to see the videos and songs you've synced.</div>`; return; }
+    if (!navigator.onLine) { box.innerHTML = `<div class="empty">You're offline. Open an offline playlist to play what's saved on this device.</div>`; return; }
+    if (libraryCache && !force) { renderLibrary(); return; }
+    box.innerHTML = `<div class="empty"><span class="spin"></span> Loading your OneDrive…</div>`;
+    try { libraryCache = await fetchLibrary(); renderLibrary(); }
+    catch (err) { box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  }
+  $('refreshLibBtn').addEventListener('click', () => loadLibrary(true));
+
+  function renderLibrary() {
+    const box = $('libraryList');
+    if (!libraryCache.length) {
+      box.innerHTML = `<div class="empty">Nothing in “${esc(CFG.folder)}” yet. Download a video, then tap <b>Sync to OneDrive</b>.</div>`;
+      return;
+    }
+    box.innerHTML = libraryCache.map((it, i) => `
+      <div class="list-row" data-row-id="${escAttr(it.id)}" data-list="library">
+        <div class="row-main">
+          <div class="row-title">${esc(it.name)}</div>
+          <div class="row-meta">${isAudioName(it.name) ? 'Audio' : 'Video'} · ${fmtSize(it.size)}${offlineIds.has(it.id) ? '<span class="badge local">on device</span>' : ''}</div>
+        </div>
+        <div class="row-actions">
+          <button class="small-btn" data-act="lib-play" data-i="${i}">▶ Play</button>
+          <button class="small-btn ghost" data-act="lib-add" data-i="${i}">+ Playlist</button>
+        </div>
+      </div>`).join('');
+    markPlayingRow();
+  }
+  $('libraryList').addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const it = libraryCache[Number(b.dataset.i)]; if (!it) return;
+    if (b.dataset.act === 'lib-play') playQueue([it], 0, 'online', 'Library');
+    if (b.dataset.act === 'lib-add') openPicker(it);
+  });
+
+  // =====================================================================
+  // Playlists — kept in OneDrive (zvl-playlists.json) with a copy on this device
+  // =====================================================================
+  let playlists = [];
+  let openPlaylistId = null;
+  const busy = {}; // itemId -> download progress %
+  try { playlists = JSON.parse(localStorage.getItem('zvlPlaylists') || '[]'); } catch { playlists = []; }
+  const playlistsFile = () => `/me/drive/root:/${folderPath()}/zvl-playlists.json:/content`;
+  const setSyncNote = t => { $('syncNote').textContent = t; };
+
+  async function savePlaylists() {
+    localStorage.setItem('zvlPlaylists', JSON.stringify(playlists));
+    localStorage.setItem('zvlPlaylistsDirty', '1');
+    await pushPlaylists();
+  }
+  async function pushPlaylists() {
+    if (!account || !navigator.onLine) { setSyncNote('Saved on this device — will sync to OneDrive when online.'); return; }
+    try {
+      const res = await graph(playlistsFile(), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), playlists }),
+      });
+      if (!res.ok) throw new Error(res.status);
+      localStorage.removeItem('zvlPlaylistsDirty');
+      setSyncNote('Playlists saved to OneDrive.');
+    } catch { setSyncNote('Saved on this device — OneDrive sync will retry later.'); }
+  }
+  // Changes made on this device win; otherwise OneDrive's copy is the reference.
+  async function pullPlaylists() {
+    if (!account || !navigator.onLine) return;
+    if (localStorage.getItem('zvlPlaylistsDirty') === '1') { await pushPlaylists(); return; }
+    try {
+      const res = await graph(playlistsFile());
+      if (res.status === 404) return;
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.playlists)) {
+        playlists = data.playlists;
+        localStorage.setItem('zvlPlaylists', JSON.stringify(playlists));
+        renderPlaylists();
+        setSyncNote('Playlists up to date with OneDrive.');
+      }
+    } catch { /* keep the local copy */ }
+  }
+
+  function createPlaylist(name) {
+    name = (name || '').trim();
+    if (!name) return null;
+    const pl = { id: uid(), name, mode: 'online', items: [], createdAt: Date.now() };
+    playlists.unshift(pl);
+    savePlaylists();
+    return pl;
+  }
+  $('createPlBtn').addEventListener('click', () => {
+    const pl = createPlaylist($('newPlName').value);
+    if (!pl) { $('newPlName').focus(); return; }
+    $('newPlName').value = '';
+    renderPlaylists();
+    toast(`Playlist “${pl.name}” created — add items from Library`);
+  });
+  $('newPlName').addEventListener('keydown', e => { if (e.key === 'Enter') $('createPlBtn').click(); });
+
+  function addToPlaylist(pl, item) {
+    if (pl.items.some(i => i.id === item.id)) { toast(`Already in “${pl.name}”`); return; }
+    pl.items.push({ id: item.id, name: item.name, size: item.size, mime: item.mime });
+    savePlaylists();
+    renderPlaylists();
+    toast(`Added to “${pl.name}”`);
+    if (pl.mode === 'offline') downloadMissing(pl);
+  }
+
+  function renderPlaylists() {
+    if (openPlaylistId) { renderPlaylistDetail(); return; }
+    $('playlistsView').style.display = '';
+    $('playlistDetail').style.display = 'none';
+    const box = $('playlistsList');
+    if (!playlists.length) {
+      box.innerHTML = `<div class="empty">No playlists yet. Name one above, then add videos or songs from the Library tab.</div>`;
+      return;
+    }
+    box.innerHTML = playlists.map(pl => {
+      const saved = pl.items.filter(i => offlineIds.has(i.id)).length;
+      const modeLabel = pl.mode === 'offline'
+        ? `<span class="badge local">offline ${saved}/${pl.items.length}</span>`
+        : '<span class="badge cloud">online</span>';
+      return `
+        <div class="list-row">
+          <div class="row-main">
+            <div class="row-title">${esc(pl.name)}</div>
+            <div class="row-meta">${pl.items.length} item${pl.items.length === 1 ? '' : 's'}${modeLabel}</div>
+          </div>
+          <div class="row-actions">
+            <button class="small-btn" data-act="pl-play" data-id="${escAttr(pl.id)}" ${pl.items.length ? '' : 'disabled'}>▶</button>
+            <button class="small-btn ghost" data-act="pl-open" data-id="${escAttr(pl.id)}">Open</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+  $('playlistsList').addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const pl = playlists.find(p => p.id === b.dataset.id); if (!pl) return;
+    if (b.dataset.act === 'pl-open') { openPlaylistId = pl.id; renderPlaylistDetail(); }
+    if (b.dataset.act === 'pl-play') playPlaylist(pl, 0);
+  });
+
+  function playPlaylist(pl, index) {
+    if (!pl.items.length) return;
+    if (pl.mode === 'offline' && !pl.items.some(i => offlineIds.has(i.id))) {
+      toast('Nothing saved on this device yet — wait for the offline download');
+      return;
+    }
+    if (pl.mode === 'online' && !navigator.onLine) { toast("You're offline — switch this playlist to Offline first"); return; }
+    playQueue(pl.items, index, pl.mode, pl.name, pl.id);
+  }
+
+  async function renderPlaylistDetail() {
+    const pl = playlists.find(p => p.id === openPlaylistId);
+    if (!pl) { openPlaylistId = null; renderPlaylists(); return; }
+    $('playlistsView').style.display = 'none';
+    const box = $('playlistDetail');
+    box.style.display = '';
+    const saved = pl.items.filter(i => offlineIds.has(i.id));
+    const savedBytes = saved.reduce((s, i) => s + (i.size || 0), 0);
+    const missing = pl.items.length - saved.length;
+    let info;
+    if (pl.mode === 'offline') {
+      info = `Offline: plays from this device, no connection needed. ${saved.length}/${pl.items.length} saved (${fmtSize(savedBytes)}).`;
+    } else {
+      info = 'Online: streams straight from your OneDrive. Needs a connection, uses no space on this device.';
+    }
+    box.innerHTML = `
+      <div class="section-head">
+        <button class="small-btn ghost" data-act="back">←</button>
+        <h2>${esc(pl.name)}</h2>
+        <button class="small-btn" data-act="play-all" ${pl.items.length ? '' : 'disabled'}>▶ Play all</button>
+      </div>
+      <div class="pl-tools">
+        <div class="pill-group">
+          <button class="pill ${pl.mode === 'online' ? 'active' : ''}" data-act="mode" data-mode="online">Online</button>
+          <button class="pill ${pl.mode === 'offline' ? 'active' : ''}" data-act="mode" data-mode="offline">Offline</button>
+        </div>
+        ${pl.mode === 'offline' && missing ? `<button class="small-btn blue" data-act="dl-missing">Download ${missing} missing</button>` : ''}
+        <button class="small-btn ghost" data-act="rename">Rename</button>
+        <button class="small-btn ghost" data-act="delete">Delete</button>
+      </div>
+      <p class="pl-info" id="plInfo">${esc(info)}</p>
+      ${pl.items.length ? pl.items.map((it, i) => {
+        let badge;
+        if (busy[it.id] != null) badge = `<span class="badge busy" id="st-${escAttr(it.id)}">saving ${busy[it.id]}%</span>`;
+        else if (offlineIds.has(it.id)) badge = '<span class="badge local">on device</span>';
+        else badge = pl.mode === 'offline' ? '<span class="badge busy">not saved</span>' : '<span class="badge cloud">onedrive</span>';
+        return `
+          <div class="list-row" data-row-id="${escAttr(it.id)}" data-list="${escAttr(pl.id)}">
+            <span class="row-num">${i + 1}</span>
+            <div class="row-main">
+              <div class="row-title">${esc(it.name)}</div>
+              <div class="row-meta">${fmtSize(it.size)}${badge}</div>
+            </div>
+            <div class="row-actions">
+              <button class="small-btn" data-act="play" data-i="${i}">▶</button>
+              <button class="small-btn ghost" data-act="up" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
+              <button class="small-btn ghost" data-act="remove" data-i="${i}">✕</button>
+            </div>
+          </div>`;
+      }).join('') : `<div class="empty">Empty playlist. Go to the Library tab and tap <b>+ Playlist</b> on a video or song.</div>`}`;
+    markPlayingRow();
+    const line = await storageLine();
+    if (pl.mode === 'offline' && line && $('plInfo')) $('plInfo').textContent = `${info} ${line}`;
+  }
+
+  $('playlistDetail').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
+    const pl = playlists.find(p => p.id === openPlaylistId); if (!pl) return;
+    const i = Number(b.dataset.i);
+    switch (b.dataset.act) {
+      case 'back': openPlaylistId = null; renderPlaylists(); break;
+      case 'play-all': playPlaylist(pl, 0); break;
+      case 'play': playPlaylist(pl, i); break;
+      case 'up':
+        keepPlayerOnCurrent(pl, () => { [pl.items[i - 1], pl.items[i]] = [pl.items[i], pl.items[i - 1]]; });
+        savePlaylists(); renderPlaylistDetail(); break;
+      case 'remove':
+        keepPlayerOnCurrent(pl, () => { pl.items.splice(i, 1); });
+        await savePlaylists(); await cleanupOffline(); renderPlaylistDetail(); break;
+      case 'rename': {
+        const name = prompt('New name', pl.name);
+        if (name && name.trim()) { pl.name = name.trim(); savePlaylists(); renderPlaylistDetail(); }
+        break;
+      }
+      case 'delete':
+        if (!confirm(`Delete “${pl.name}”? Files stay in your OneDrive.`)) return;
+        playlists = playlists.filter(p => p.id !== pl.id);
+        openPlaylistId = null;
+        await savePlaylists(); await cleanupOffline(); renderPlaylists(); break;
+      case 'mode': {
+        const mode = b.dataset.mode;
+        if (mode === pl.mode) return;
+        if (mode === 'online') {
+          const hadCopies = pl.items.some(it => offlineIds.has(it.id));
+          if (hadCopies && !confirm('Switch to Online? The copies saved on this device will be removed to free space.')) return;
+          pl.mode = 'online';
+          await savePlaylists(); await cleanupOffline(); renderPlaylistDetail();
+        } else {
+          pl.mode = 'offline';
+          await savePlaylists(); renderPlaylistDetail();
+          downloadMissing(pl);
+        }
+        break;
+      }
+      case 'dl-missing': downloadMissing(pl); break;
+    }
+  });
+
+  // Reordering or removing while this playlist plays: keep pointing at the song that's playing.
+  function keepPlayerOnCurrent(pl, change) {
+    const playingHere = player.playlistId === pl.id && player.queue === pl.items;
+    const currentId = playingHere ? (pl.items[player.index] || {}).id : null;
+    change();
+    if (playingHere) {
+      const j = pl.items.findIndex(it => it.id === currentId);
+      player.index = j >= 0 ? j : Math.min(player.index, pl.items.length) - 1;
+    }
+  }
+
+  // Downloads, one by one, every item of an offline playlist not yet on this device.
+  let downloading = false;
+  async function downloadMissing(pl) {
+    if (downloading) return;
+    if (!account) { toast('Connect OneDrive to save files on this device'); return; }
+    if (!navigator.onLine) { toast("You're offline — the download will need a connection"); return; }
+    downloading = true;
+    // Ask the browser not to clear these files when space runs low.
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    let failed = 0;
+    try {
+      for (const it of pl.items.filter(x => !offlineIds.has(x.id))) {
+        busy[it.id] = 0;
+        renderPlaylistDetail();
+        try {
+          await saveOffline(it, pct => {
+            busy[it.id] = pct;
+            const el = document.getElementById('st-' + it.id);
+            if (el) el.textContent = `saving ${pct}%`;
+          });
+        } catch (err) {
+          failed++;
+          console.warn('Offline save failed', it.name, err);
+        } finally {
+          delete busy[it.id];
+        }
+      }
     } finally {
-    isDownloading = false;
-    btn.disabled = false;
-    btn.innerText = oldText;
-   }
-   }
+      downloading = false;
+      renderPlaylistDetail();
+      renderPlaylists();
+    }
+    toast(failed ? `${failed} file(s) couldn't be saved — tap “Download missing” to retry`
+                 : `“${pl.name}” is ready to play offline`);
+  }
+
+  // Add-to-playlist picker
+  let pickerItem = null;
+  function openPicker(item) {
+    pickerItem = item;
+    $('pickerItemName').textContent = item.name;
+    $('pickerNewName').value = '';
+    $('pickerList').innerHTML = playlists.length
+      ? playlists.map(pl => `<button class="picker-item" data-id="${escAttr(pl.id)}">${esc(pl.name)}<span>${pl.items.length} · ${pl.mode}</span></button>`).join('')
+      : `<p class="pl-info">No playlist yet — create one below.</p>`;
+    $('pickerBackdrop').classList.add('open');
+  }
+  const closePicker = () => $('pickerBackdrop').classList.remove('open');
+  $('pickerList').addEventListener('click', e => {
+    const b = e.target.closest('.picker-item'); if (!b) return;
+    const pl = playlists.find(p => p.id === b.dataset.id);
+    if (pl && pickerItem) addToPlaylist(pl, pickerItem);
+    closePicker();
+  });
+  $('pickerCreate').addEventListener('click', () => {
+    const pl = createPlaylist($('pickerNewName').value);
+    if (!pl) { $('pickerNewName').focus(); return; }
+    if (pickerItem) addToPlaylist(pl, pickerItem);
+    closePicker();
+  });
+  $('pickerCancel').addEventListener('click', closePicker);
+
+  // =====================================================================
+  // Download tab — same flow as the original app, talking to the Mac backend
+  // =====================================================================
+  let currentFormat = 'video';
+  let cardData = [];
+  document.querySelectorAll('.fmt-pill').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.fmt-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentFormat = btn.dataset.format;
+  }));
+  function parseUrls(text) {
+    return [...new Set(text.split(/[\s,]+/).map(u => u.trim()).filter(u => /^https?:\/\//i.test(u)))];
+  }
+  function friendlyError(err) {
+    if (!err) return 'Download failed';
+    if (err.includes('Unsupported URL')) return 'This site is not supported';
+    if (err.includes('Video unavailable')) return 'Video is unavailable or private';
+    if (err.includes('Private video')) return 'This video is private';
+    if (err.includes('HTTP Error 403')) return 'Access denied by the platform';
+    if (err.includes('HTTP Error 404')) return 'Video not found';
+    if (err.includes('copyright')) return 'Video blocked due to copyright';
+    if (err.includes('geo')) return 'Video not available in your region';
+    if (err.includes('CERTIFICATE')) return 'Certificate problem on the Mac — see setup notes';
+    if (err.toLowerCase().includes('timed out')) return 'Request timed out — try again';
+    if (err.includes('Failed to fetch') || err.toLowerCase().includes('network')) return "Can't reach the Mac — is it on and running?";
+    return err.length > 90 ? err.slice(0, 90) + '…' : err;
+  }
+  $('urls').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } });
+  $('goBtn').addEventListener('click', go);
+
+  let fetching = false;
+  async function go() {
+    if (fetching) return;
+    const urls = parseUrls($('urls').value);
+    if (!urls.length) return;
+    if (!CFG.apiBase) {
+      toast("Set your Mac's address in ⚙ Settings first");
+      openSettings();
+      return;
+    }
+    fetching = true;
+    const btn = $('goBtn');
+    btn.disabled = true; btn.textContent = 'Loading...';
+    $('cards').innerHTML = ''; cardData = [];
+    try {
+      for (let i = 0; i < urls.length; i++) {
+        if (urls[i].includes('list=')) {
+          try {
+            const res = await fetch(`${CFG.apiBase}/api/playlist`, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: urls[i] }),
+            });
+            const data = await res.json();
+            if (data.urls && data.urls.length) { urls.splice(i, 1, ...data.urls); i += data.urls.length - 1; }
+          } catch { /* keep the original link */ }
+        }
+      }
+      for (const url of urls) {
+        const idx = cardData.length;
+        cardData.push({ url, status: 'loading' });
+        renderCard(idx);
+        try {
+          const res = await fetch(`${CFG.apiBase}/api/info`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+          });
+          const data = await res.json();
+          cardData[idx] = data.error
+            ? { ...cardData[idx], status: 'info-error', error: data.error }
+            : { ...cardData[idx], status: 'ready', title: data.title || '', thumbnail: data.thumbnail || '',
+                duration: data.duration, uploader: data.uploader || '', formats: data.formats || [],
+                selectedFormatId: data.formats?.[0]?.id || null };
+        } catch (err) {
+          cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
+        }
+        renderCard(idx);
+      }
+      if (cardData.filter(c => c.status === 'ready').length > 1) renderBulkBar();
+    } finally {
+      fetching = false;
+      btn.disabled = false; btn.textContent = 'Fetch';
+    }
+  }
+
+  function renderCard(idx) {
+    const c = cardData[idx];
+    let el = $(`card-${idx}`);
+    if (!el) {
+      el = document.createElement('div');
+      el.id = `card-${idx}`;
+      $('cards').appendChild(el);
+    }
+    if (c.status === 'loading') {
+      el.className = 'card';
+      el.innerHTML = `<div class="card-thumb loading"></div>
+        <div class="card-body"><div class="skeleton-line medium"></div><div class="skeleton-line short"></div></div>`;
+      return;
+    }
+    if (c.status === 'info-error') {
+      el.className = 'card card-error';
+      el.innerHTML = `
+        <div class="card-thumb"><div class="card-error-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+        </div></div>
+        <div class="card-body">
+          <div class="card-title" style="color:var(--error)">Could not fetch video</div>
+          <div class="card-error-msg">${esc(friendlyError(c.error || ''))}</div>
+          <div class="card-error-url">${esc(c.url)}</div>
+        </div>`;
+      return;
+    }
+    el.className = 'card';
+    const isAudio = currentFormat === 'audio';
+    let thumbHtml;
+    if (isAudio) thumbHtml = `<div class="no-thumb" style="color:var(--accent)"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>`;
+    else if (c.thumbnail) thumbHtml = `<img src="${escAttr(c.thumbnail)}" alt="">`;
+    else thumbHtml = `<div class="no-thumb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="20" height="20" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></div>`;
+
+    const chips = (!isAudio && c.formats && c.formats.length > 1)
+      ? c.formats.map(f => `<button class="q-chip${f.id === c.selectedFormatId ? ' active' : ''}" data-act="fmt" data-idx="${idx}" data-fid="${escAttr(f.id)}">${esc(f.label)}</button>`).join('')
+      : '';
+    let actions = '';
+    if (c.status === 'ready') {
+      actions = `<button class="card-dl-btn" data-act="dl" data-idx="${idx}">Download</button>${chips}`;
+    } else if (c.status === 'downloading') {
+      actions = `<span class="card-status downloading"><span class="spin"></span> Downloading on the Mac...</span>`;
+    } else if (c.status === 'done') {
+      let sync = '';
+      if (c.synced) {
+        sync = `<button class="card-dl-btn synced" disabled>Synced ✓</button>` +
+          (c.driveItem ? `<button class="card-dl-btn" data-act="add" data-idx="${idx}">+ Playlist</button>` : '');
+      } else if (account) {
+        sync = `<button class="card-dl-btn onedrive" data-act="sync" data-idx="${idx}">Sync to OneDrive</button>`;
+      }
+      actions = `<button class="card-dl-btn done" data-act="save" data-idx="${idx}">Save</button>${sync}
+        <span class="card-status done">${esc(c.filename || '')}</span>`;
+    } else if (c.status === 'syncing') {
+      actions = `<span class="card-status syncing"><span class="spin"></span> Syncing ${c.syncProgress || 0}%</span>`;
+    } else if (c.status === 'error') {
+      actions = `<button class="card-dl-btn" data-act="dl" data-idx="${idx}">Retry</button>
+        <span class="card-status error">${esc(friendlyError(c.error))}</span>`;
+    }
+    el.innerHTML = `
+      <div class="card-thumb">${thumbHtml}</div>
+      <div class="card-body">
+        <div class="card-title">${esc(c.title || 'Untitled')}</div>
+        <div class="card-meta">${esc(c.uploader)}${c.duration ? ' · ' + fmtDur(c.duration) : ''}</div>
+        <div class="card-actions">${actions}</div>
+      </div>`;
+  }
+  $('cards').addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
+    const idx = Number(b.dataset.idx);
+    switch (b.dataset.act) {
+      case 'fmt': cardData[idx].selectedFormatId = b.dataset.fid; renderCard(idx); break;
+      case 'dl': dlCard(idx); break;
+      case 'save': saveCard(idx); break;
+      case 'sync': syncCard(idx); break;
+      case 'add': openPicker(cardData[idx].driveItem); break;
+      case 'dl-all': dlAll(); break;
+      case 'sync-all': syncAll(); break;
+    }
+  });
+
+  function renderBulkBar() {
+    const existing = $('bulk-bar');
+    if (existing) existing.remove();
+    const bar = document.createElement('div');
+    bar.id = 'bulk-bar'; bar.className = 'dl-all-bar';
+    bar.innerHTML = `<button class="dl-all-btn" data-act="dl-all">Download All</button>
+      <button class="dl-all-btn onedrive" data-act="sync-all">Sync All to OneDrive</button>`;
+    $('cards').appendChild(bar);
+  }
+
+  async function dlCard(idx) {
+    const c = cardData[idx];
+    c.status = 'downloading'; c.error = null;
+    renderCard(idx);
+    try {
+      const res = await fetch(`${CFG.apiBase}/api/download`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: c.url, format: currentFormat, format_id: c.selectedFormatId, title: c.title || '' }),
+      });
+      const data = await res.json();
+      if (data.error) { c.status = 'error'; c.error = data.error; renderCard(idx); return; }
+      c.jobId = data.job_id;
+      await pollCard(idx);
+    } catch (err) {
+      c.status = 'error'; c.error = err.message; renderCard(idx);
+    }
+  }
+
+  // Waits for the Mac to finish (gives up after 10 minutes).
+  function pollCard(idx) {
+    const c = cardData[idx];
+    const started = Date.now();
+    return new Promise(resolve => {
+      const iv = setInterval(async () => {
+        try {
+          if (Date.now() - started > 10 * 60 * 1000) throw new Error('Took too long — try again');
+          const res = await fetch(`${CFG.apiBase}/api/status/${c.jobId}`);
+          const data = await res.json();
+          if (data.status === 'done') { c.status = 'done'; c.filename = data.filename; }
+          else if (data.status === 'error') { c.status = 'error'; c.error = data.error; }
+          else return;
+        } catch (err) {
+          c.status = 'error'; c.error = err.message.includes('Took') ? err.message : 'Lost connection to the Mac';
+        }
+        clearInterval(iv); renderCard(idx); resolve();
+      }, 1000);
+    });
+  }
+
+  function saveCard(idx) {
+    const c = cardData[idx];
+    if (!c.jobId) return;
+    const a = document.createElement('a');
+    a.href = `${CFG.apiBase}/api/file/${c.jobId}`;
+    a.download = c.filename || '';
+    a.click();
+  }
+
+  async function syncCard(idx) {
+    const c = cardData[idx];
+    if (!c.jobId || !account) return;
+    c.status = 'syncing'; c.syncProgress = 0;
+    renderCard(idx);
+    try {
+      const res = await fetch(`${CFG.apiBase}/api/file/${c.jobId}`);
+      if (!res.ok) throw new Error('Could not get the file from the Mac');
+      const blob = await res.blob();
+      const item = await uploadToOneDrive(blob, c.filename || `${c.title || 'download'}`, pct => {
+        c.syncProgress = pct; renderCard(idx);
+      });
+      c.status = 'done'; c.synced = true;
+      if (item) c.driveItem = { id: item.id, name: item.name, size: item.size, mime: item.file && item.file.mimeType };
+      renderCard(idx);
+      toast('Synced to OneDrive');
+    } catch (err) {
+      c.status = 'done'; c.synced = false;
+      renderCard(idx);
+      toast('OneDrive sync failed: ' + err.message);
+    }
+  }
+
+  async function dlAll() {
+    for (let i = 0; i < cardData.length; i++) if (cardData[i].status === 'ready') await dlCard(i);
+  }
+  async function syncAll() {
+    if (!account) { toast('Connect OneDrive first'); return; }
+    for (let i = 0; i < cardData.length; i++) {
+      if (cardData[i].status === 'done' && !cardData[i].synced) await syncCard(i);
+    }
+  }
+
+  // =====================================================================
+  // Start
+  // =====================================================================
+  initMsal();
+  renderPlaylists();
+  // Lets the page itself open without a connection (GitHub Pages / HTTPS only).
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
 </script>
 </body>
 </html>
