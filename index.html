@@ -481,7 +481,34 @@
     $('modalBackdrop').classList.add('open');
   }
   function closeSettings() { $('modalBackdrop').classList.remove('open'); }
+  // Backend URL check: a full http(s) address, https when the page itself is https.
+  function checkApiBase(raw) {
+    let v = (raw || '').trim().replace(/\/+$/, '');
+    if (!v) return { ok: true, value: '' };
+    const bareIp = /^\[?[0-9a-f:.]+\]?(:\d+)?$/i.test(v) && /[:.]/.test(v);
+    if (!/^https?:\/\//i.test(v)) {
+      if (bareIp) return { ok: false, msg: "That's an IP address. Use your Mac's Tailscale name instead: https://….ts.net (Tailscale app → your Mac → MagicDNS)." };
+      v = 'https://' + v;
+    }
+    let u;
+    try { u = new URL(v); } catch { u = null; }
+    if (!u || /\s/.test(raw.trim()) || !/^(localhost|\[.+\]|[a-z0-9-]+(\.[a-z0-9-]+)+)$/i.test(u.hostname)) {
+      return { ok: false, msg: 'Not a valid address. Example: https://your-mac.tailxxxx.ts.net' };
+    }
+    const local = /^(localhost|127\.|\[::1\])/.test(u.hostname);
+    if (location.protocol === 'https:' && u.protocol === 'http:' && !local) {
+      return { ok: false, msg: 'This page is https, so the Mac must be https too: use the https://….ts.net address from Tailscale.' };
+    }
+    if (location.protocol === 'https:' && local && !/^(localhost|127\.)/.test(location.hostname) && isIOS) {
+      return { ok: false, msg: '127.0.0.1 is this iPhone, not your Mac. Use your Mac\'s https://….ts.net address.' };
+    }
+    return { ok: true, value: u.origin + u.pathname.replace(/\/+$/, '') };
+  }
+
   function saveSettings() {
+    const api = checkApiBase($('cfgApiBase').value);
+    if (!api.ok) { setCfgNote(api.msg, 'err'); $('cfgApiBase').focus(); return; }
+    $('cfgApiBase').value = api.value;
     const oldFolder = CFG.folder;
     CFG = {
       apiBase: ($('cfgApiBase').value.trim() || DEFAULTS.apiBase).replace(/\/+$/, ''),
@@ -767,7 +794,7 @@
     } catch { throw new Error("Can't reach the Mac — is it on and running?"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.error) throw new Error(data.error || `The Mac answered ${res.status}`);
-    return { src: CFG.apiBase + data.src, type: data.type, title: data.title };
+    return { src: CFG.apiBase + data.src, type: data.type, title: data.title, thumbnail: data.thumbnail || '' };
   }
   // Saves a link on this device: the Mac downloads it, the page keeps the file.
   async function downloadLinkViaMac(item, onProgress) {
@@ -847,6 +874,7 @@
     setNowPlaying(item.name, item.kind === 'link' ? 'asking the Mac…' : 'loading…');
     markPlayingRow();
     detachHls();
+    player.artwork = null;
     try {
       let src, blob = null, ready = false;
       const local = item.kind ? null : findLocal(item.name); // same file in the chosen local folder
@@ -861,6 +889,7 @@
         else if (!navigator.onLine) throw new Error('Not saved on this device yet');
         else {
           const s = await linkSource(item);
+          player.artwork = s.thumbnail || null;
           await setSource(el, s.src, s.type);
           ready = true;
           // A stale link (sites expire them): ask the Mac for a fresh one, once.
@@ -941,26 +970,34 @@
   });
 
   // Lock-screen and Control Center controls on iPhone.
+  // Lock screen / Control Center. iPhone shows either ±10 s or ⏮ ⏭, never both:
+  // in a list of several items it gets ⏮ ⏭ (the progress bar still seeks).
+  function setAction(action, fn) {
+    try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* not supported here */ }
+  }
+  const seekBy = sec => { const el = activeEl(); el.currentTime = Math.max(0, Math.min(el.duration || Infinity, el.currentTime + sec)); };
   function updateMediaSession(item) {
     if (!('mediaSession' in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: item.name.replace(/\.[^.]+$/, ''),
-      artist: 'ZacVideoLoader',
-      album: player.label || '',
-    });
+    const meta = { title: item.name.replace(/\.[^.]+$/, ''), artist: player.label || 'ZacVideoLoader', album: 'ZacVideoLoader' };
+    if (player.artwork) meta.artwork = [{ src: player.artwork, sizes: '480x360', type: 'image/jpeg' }];
+    navigator.mediaSession.metadata = new MediaMetadata(meta);
+    const several = player.queue.length > 1;
+    setAction('nexttrack', several ? playNext : null);
+    setAction('previoustrack', several ? playPrev : null);
+    setAction('seekbackward', several ? null : d => seekBy(-(d.seekOffset || 10)));
+    setAction('seekforward', several ? null : d => seekBy(d.seekOffset || 10));
+  }
+  function updatePosition() {
+    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+    const el = activeEl();
+    if (!isFinite(el.duration) || el.duration <= 0) return;
+    try { navigator.mediaSession.setPositionState({ duration: el.duration, position: Math.min(el.currentTime, el.duration), playbackRate: el.playbackRate || 1 }); } catch { /* ignore */ }
   }
   if ('mediaSession' in navigator) {
-    const handlers = {
-      play: () => activeEl().play(),
-      pause: () => activeEl().pause(),
-      nexttrack: playNext,
-      previoustrack: playPrev,
-      seekbackward: d => { activeEl().currentTime = Math.max(0, activeEl().currentTime - (d.seekOffset || 10)); },
-      seekforward: d => { activeEl().currentTime += (d.seekOffset || 10); },
-    };
-    for (const [action, fn] of Object.entries(handlers)) {
-      try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* not supported here */ }
-    }
+    setAction('play', () => activeEl().play());
+    setAction('pause', () => activeEl().pause());
+    setAction('seekto', d => { const el = activeEl(); if (d.fastSeek && el.fastSeek) el.fastSeek(d.seekTime); else el.currentTime = d.seekTime; updatePosition(); });
+    [videoEl, audioEl].forEach(el => ['loadedmetadata', 'play', 'seeked', 'ratechange'].forEach(ev => el.addEventListener(ev, updatePosition)));
   }
 
   function markPlayingRow() {
@@ -2262,6 +2299,9 @@
 
   // Sync now in the modal: what was typed is saved first, then shared.
   $('cfgSyncBtn').addEventListener('click', () => withBusy($('cfgSyncBtn'), async () => {
+    const api = checkApiBase($('cfgApiBase').value);
+    if (!api.ok) { setCfgNote(api.msg, 'err'); $('cfgApiBase').focus(); return; }
+    $('cfgApiBase').value = api.value;
     const typed = {
       apiBase: ($('cfgApiBase').value.trim() || DEFAULTS.apiBase).replace(/\/+$/, ''),
       clientId: $('cfgClientId').value.trim(),
