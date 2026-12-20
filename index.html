@@ -53,6 +53,7 @@
   .player-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
   .now-playing { flex: 1; min-width: 0; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .now-playing small { color: var(--muted); }
+  #repeatBtn.on { border-color: var(--accent); color: var(--accent); }
   .bg-toggle { display: flex; align-items: center; gap: 6px; font-size: .66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; margin-top: 8px; cursor: pointer; user-select: none; }
   .bg-toggle input { accent-color: var(--accent); }
 
@@ -159,6 +160,20 @@
   .sync-bar .sync-note { flex: 1; margin: 0; text-align: left; min-width: 0; line-height: 1.4; }
   .sync-bar .small-btn { padding: 8px 14px; }
 
+  /* Add to playlist */
+  .add-tabs { display: flex; margin-bottom: 12px; }
+  .add-tabs .pill { flex: 1; padding: 9px 6px; }
+  .add-list { max-height: 46vh; overflow-y: auto; margin-top: 8px; }
+  .add-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1.5px solid var(--card-border); border-radius: 10px; margin-bottom: 6px; background: var(--bg); cursor: pointer; font-size: .76rem; }
+  .add-item input { accent-color: var(--accent); flex-shrink: 0; }
+  .add-item .ai-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .add-item .ai-meta { font-size: .62rem; color: var(--muted); white-space: nowrap; }
+  .add-item.in-pl { opacity: .5; }
+  .add-pane .field input { background: var(--bg); }
+  .add-status { font-size: .7rem; line-height: 1.5; margin-top: 4px; }
+  .add-status.err { color: var(--error); }
+  .add-status.ok { color: var(--success); }
+
   /* Modals */
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
   .modal-backdrop.open { display: flex; }
@@ -225,6 +240,7 @@
       <button class="small-btn ghost" id="prevBtn" title="Previous">◀◀</button>
       <div class="now-playing" id="nowPlaying">—</div>
       <button class="small-btn ghost" id="nextBtn" title="Next">▶▶</button>
+      <button class="small-btn ghost" id="repeatBtn" title="Repeat">🔁 off</button>
       <button class="small-btn ghost" id="closePlayerBtn" title="Close">✕</button>
     </div>
     <label class="bg-toggle"><input type="checkbox" id="bgToggle"> Background mode (sound only, keeps playing when the iPhone is locked)</label>
@@ -304,6 +320,39 @@
   <div class="footer">
     Backend: <span id="apiBaseLabel"></span><br>
     OneDrive folder: <span id="folderLabel"></span>
+  </div>
+</div>
+
+<!-- Add items to an open playlist -->
+<div class="modal-backdrop" id="addBackdrop">
+  <div class="modal">
+    <h2>Add to “<span id="addPlName"></span>”</h2>
+    <div class="pill-group add-tabs">
+      <button class="pill add-pill active" data-src="onedrive">OneDrive</button>
+      <button class="pill add-pill" data-src="device">This device</button>
+      <button class="pill add-pill" data-src="link">Link</button>
+    </div>
+    <div class="add-pane" id="addPane-onedrive">
+      <input class="fav-search" id="addOdSearch" placeholder="Search your OneDrive videos and songs…">
+      <div class="add-list" id="addOdList"></div>
+    </div>
+    <div class="add-pane" id="addPane-device" hidden>
+      <p class="pl-info">Videos or songs saved on this device. They are copied into the app, so they play even offline.</p>
+      <button class="small-btn accent" id="addDevicePick">Choose files…</button>
+      <label class="bg-toggle" style="margin-top:10px"><input type="checkbox" id="addDeviceUpload" checked> Also upload to OneDrive, so it plays on all my devices</label>
+      <div class="add-list" id="addDeviceList"></div>
+      <input type="file" id="addDeviceInput" multiple accept="video/*,audio/*,.mp4,.m4v,.mov,.webm,.mkv,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac" hidden>
+    </div>
+    <div class="add-pane" id="addPane-link" hidden>
+      <div class="field"><label>Video link</label><input id="addLinkUrl" placeholder="https://…" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label>Name (optional)</label><input id="addLinkName" maxlength="120"></div>
+      <p class="pl-info">Played through your Mac (it must be on, with ZacVideoLoader running). Turn on <b>Background mode</b> in the player to keep it playing with the screen off. Set the playlist to <b>Offline</b> to keep a copy on this device.</p>
+      <p class="add-status" id="addLinkStatus"></p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-cancel" id="addCancel">Close</button>
+      <button class="btn-save" id="addConfirm">Add</button>
+    </div>
   </div>
 </div>
 
@@ -633,8 +682,10 @@
   }
 
   async function saveOffline(item, onProgress) {
-    const url = await getStreamUrl(item.id);
-    const blob = await fetchWithProgress(url, item.mime, onProgress);
+    if (item.kind === 'device') return;                // already on its own device
+    let blob;
+    if (item.kind === 'link') blob = await downloadLinkViaMac(item, onProgress);
+    else blob = await fetchWithProgress(await getStreamUrl(item.id), item.mime, onProgress);
     await offlinePut({ id: item.id, name: item.name, mime: item.mime || blob.type, size: blob.size, savedAt: Date.now(), blob });
     offlineIds.add(item.id);
   }
@@ -642,6 +693,8 @@
   // Deletes copies on this device that no offline playlist needs any more.
   async function cleanupOffline() {
     const needed = new Set(playlists.filter(p => p.mode === 'offline').flatMap(p => p.items.map(i => i.id)));
+    // Files added from this device live only here: keep them while a playlist uses them.
+    playlists.forEach(p => p.items.filter(onThisDevice).forEach(i => needed.add(i.id)));
     for (const id of [...offlineIds]) {
       if (!needed.has(id)) { await offlineDel(id).catch(() => {}); offlineIds.delete(id); }
     }
@@ -653,6 +706,84 @@
       const { usage, quota } = await navigator.storage.estimate();
       return `Using ${fmtSize(usage)} of ${fmtSize(quota)} available on this device.`;
     } catch { return ''; }
+  }
+
+  // =====================================================================
+  // This device, and playing links through the Mac
+  // =====================================================================
+  const DEVICE_ID = (() => {
+    let v = localStorage.getItem('zvlDeviceId');
+    if (!v) { v = uid(); localStorage.setItem('zvlDeviceId', v); }
+    return v;
+  })();
+  const DEVICE_NAME = (() => {
+    const ua = navigator.userAgent;
+    if (/iPhone/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'iPad';
+    if (/Android/.test(ua)) return 'Android';
+    if (/Mac/.test(ua)) return 'Mac';
+    if (/Windows/.test(ua)) return 'PC';
+    return 'another device';
+  })();
+  const onThisDevice = it => it.kind === 'device' && it.device === DEVICE_ID;
+
+  let hlsInstance = null, hlsLib = null;
+  function detachHls() {
+    if (hlsInstance) { try { hlsInstance.destroy(); } catch { /* already gone */ } hlsInstance = null; }
+  }
+  function loadHlsJs() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (!hlsLib) hlsLib = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
+      sc.onload = () => resolve(window.Hls);
+      sc.onerror = () => { hlsLib = null; reject(new Error('Could not load the HLS player')); };
+      document.head.appendChild(sc);
+    });
+    return hlsLib;
+  }
+  // Safari (Mac, iPhone, and Chrome on iPhone) plays HLS itself; elsewhere hls.js does.
+  async function setSource(el, src, type) {
+    detachHls();
+    if (type === 'hls' && !el.canPlayType('application/vnd.apple.mpegurl')) {
+      const Hls = await loadHlsJs();
+      if (!Hls || !Hls.isSupported()) throw new Error('This browser cannot play this stream');
+      hlsInstance = new Hls({ maxBufferLength: 60 });
+      hlsInstance.loadSource(src);
+      hlsInstance.attachMedia(el);
+      return;
+    }
+    el.src = src;
+  }
+  async function linkSource(item, fresh = false) {
+    if (!CFG.apiBase) throw new Error("Set your Mac's address in ⚙ Settings to play links");
+    const mode = backgroundMode ? 'audio' : 'video';
+    let res;
+    try {
+      res = await fetch(`${CFG.apiBase}/api/stream/info?url=${encodeURIComponent(item.url)}&mode=${mode}${fresh ? '&fresh=1' : ''}`);
+    } catch { throw new Error("Can't reach the Mac — is it on and running?"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error(data.error || `The Mac answered ${res.status}`);
+    return { src: CFG.apiBase + data.src, type: data.type, title: data.title };
+  }
+  // Saves a link on this device: the Mac downloads it, the page keeps the file.
+  async function downloadLinkViaMac(item, onProgress) {
+    if (!CFG.apiBase) throw new Error("Set your Mac's address in ⚙ Settings");
+    const start = await fetch(`${CFG.apiBase}/api/download`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: item.url, format: 'video', format_id: '', title: item.name || '' }),
+    }).then(r => r.json());
+    if (start.error || !start.job_id) throw new Error(start.error || 'The Mac refused the download');
+    const t0 = Date.now();
+    for (;;) {
+      await new Promise(r => setTimeout(r, 2000));
+      const st = await fetch(`${CFG.apiBase}/api/status/${start.job_id}`).then(r => r.json());
+      if (st.status === 'done') break;
+      if (st.status === 'error') throw new Error(st.error || 'download failed');
+      if (Date.now() - t0 > 20 * 60 * 1000) throw new Error('The Mac took too long');
+      if (onProgress) onProgress(0);
+    }
+    return fetchWithProgress(`${CFG.apiBase}/api/file/${start.job_id}`, '', onProgress);
   }
 
   // =====================================================================
@@ -679,6 +810,13 @@
     backgroundMode = $('bgToggle').checked;
     localStorage.setItem('zvlBackground', backgroundMode ? '1' : '0');
     applyPlayerLayout();
+    const cur = player.queue[player.index];
+    if (cur && (hlsInstance || (cur.kind === 'link' && !String(src).startsWith('blob:')))) {
+      detachHls();
+      from.removeAttribute('src'); from.load();
+      playIndex(player.index, pos, wasPlaying);       // a link streams again for the new mode
+      return;
+    }
     if (src) {
       const to = activeEl();
       to.src = src;
@@ -697,17 +835,38 @@
     await playIndex(index);
   }
 
-  async function playIndex(i) {
+  async function playIndex(i, startAt = 0, autoplay = true) {
     if (i < 0 || i >= player.queue.length) return;
     player.index = i;
     const item = player.queue[i];
     const el = activeEl();
-    setNowPlaying(item.name, 'loading…');
+    setNowPlaying(item.name, item.kind === 'link' ? 'asking the Mac…' : 'loading…');
     markPlayingRow();
+    detachHls();
     try {
-      let src, blob = null;
-      const local = findLocal(item.name); // same file in the chosen local folder
-      if (player.mode === 'offline') {
+      let src, blob = null, ready = false;
+      const local = item.kind ? null : findLocal(item.name); // same file in the chosen local folder
+      if (item.kind === 'device') {
+        const rec = await offlineGet(item.id);
+        if (!rec) throw new Error(onThisDevice(item) ? 'File missing on this device — add it again'
+                                                     : `Only on ${item.deviceName || 'another device'}`);
+        blob = rec.blob;
+      } else if (item.kind === 'link') {
+        const rec = await offlineGet(item.id).catch(() => null);
+        if (rec) blob = rec.blob;
+        else if (!navigator.onLine) throw new Error('Not saved on this device yet');
+        else {
+          const s = await linkSource(item);
+          await setSource(el, s.src, s.type);
+          ready = true;
+          // A stale link (sites expire them): ask the Mac for a fresh one, once.
+          el.addEventListener('error', async () => {
+            if (player.queue[player.index] !== item) return;
+            try { const f = await linkSource(item, true); await setSource(el, f.src, f.type); el.play().catch(() => {}); }
+            catch (err) { setNowPlaying(item.name, err.message); }
+          }, { once: true });
+        }
+      } else if (player.mode === 'offline') {
         const rec = await offlineGet(item.id);
         if (rec) blob = rec.blob;
         else if (local) blob = await local.getFile();
@@ -721,26 +880,53 @@
         if (player.objectUrl) URL.revokeObjectURL(player.objectUrl);
         src = player.objectUrl = URL.createObjectURL(blob);
       }
-      el.src = src;
-      await el.play().catch(() => { /* iPhone may want a tap on play the first time */ });
+      if (!ready) el.src = src;
+      if (startAt > 0) el.addEventListener('loadedmetadata', () => { try { el.currentTime = startAt; } catch {} }, { once: true });
+      if (autoplay) await el.play().catch(() => { /* iPhone may want a tap on play the first time */ });
+      player.failed = 0;
       setNowPlaying(item.name, `${i + 1}/${player.queue.length}${player.label ? ' · ' + player.label : ''}`);
       updateMediaSession(item);
     } catch (err) {
       setNowPlaying(item.name, err.message);
-      // Skip what can't play and keep the list going.
-      if (i < player.queue.length - 1) setTimeout(() => playIndex(i + 1), 1500);
+      // Skip what can't play and keep the list going (one lap at most if nothing plays).
+      player.failed = (player.failed || 0) + 1;
+      const n = nextIndex();
+      if (n >= 0 && player.failed < player.queue.length) setTimeout(() => { if (player.index === i) playIndex(n); }, 1500);
     }
   }
-  const playNext = () => { if (player.index < player.queue.length - 1) playIndex(player.index + 1); };
+  // Repeat: off -> whole playlist -> this item.
+  let repeatMode = localStorage.getItem('zvlRepeat') || 'off';
+  function showRepeat() {
+    const b = $('repeatBtn');
+    b.textContent = { off: '🔁 off', all: '🔁 all', one: '🔂 one' }[repeatMode];
+    b.title = { off: 'No repeat', all: 'Repeat the playlist', one: 'Repeat this item' }[repeatMode];
+    b.classList.toggle('on', repeatMode !== 'off');
+  }
+  showRepeat();
+  $('repeatBtn').addEventListener('click', () => {
+    repeatMode = { off: 'all', all: 'one', one: 'off' }[repeatMode];
+    localStorage.setItem('zvlRepeat', repeatMode);
+    showRepeat();
+  });
+  const nextIndex = () => (player.index < player.queue.length - 1 ? player.index + 1
+    : (repeatMode !== 'off' && player.queue.length ? 0 : -1));
+  // Next button and lock screen: always moves on (wraps around unless repeat is off).
+  const playNext = () => { const n = nextIndex(); if (n >= 0) playIndex(n); };
+  // End of an item: same item again in "one", else the next one.
+  function onEnded() {
+    if (repeatMode === 'one') { const el = activeEl(); el.currentTime = 0; el.play().catch(() => {}); return; }
+    playNext();
+  }
   const playPrev = () => {
     const el = activeEl();
     if (el.currentTime > 3 || player.index === 0) { el.currentTime = 0; return; }
     playIndex(player.index - 1);
   };
-  [videoEl, audioEl].forEach(el => el.addEventListener('ended', playNext));
+  [videoEl, audioEl].forEach(el => el.addEventListener('ended', onEnded));
   $('nextBtn').addEventListener('click', playNext);
   $('prevBtn').addEventListener('click', playPrev);
   $('closePlayerBtn').addEventListener('click', () => {
+    detachHls();
     [videoEl, audioEl].forEach(el => { el.pause(); el.removeAttribute('src'); el.load(); });
     if (player.objectUrl) { URL.revokeObjectURL(player.objectUrl); player.objectUrl = null; }
     player.queue = []; player.index = -1; player.playlistId = null;
@@ -1201,8 +1387,9 @@
     const pl = createPlaylist($('newPlName').value);
     if (!pl) { $('newPlName').focus(); return; }
     $('newPlName').value = '';
+    openPlaylistId = pl.id;
     renderPlaylists();
-    toast(`Playlist “${pl.name}” created — add items from Library`);
+    openAdd(pl);
   });
   $('newPlName').addEventListener('keydown', e => { if (e.key === 'Enter') $('createPlBtn').click(); });
 
@@ -1251,7 +1438,8 @@
 
   function playPlaylist(pl, index) {
     if (!pl.items.length) return;
-    const playableHere = pl.items.some(i => offlineIds.has(i.id) || findLocal(i.name));
+    const playableHere = pl.items.some(i => offlineIds.has(i.id) || (!i.kind && findLocal(i.name))
+      || (i.kind === 'link' && navigator.onLine));
     if (pl.mode === 'offline' && !playableHere) {
       toast('Nothing saved on this device yet — wait for the offline download');
       return;
@@ -1268,7 +1456,7 @@
     box.style.display = '';
     const saved = pl.items.filter(i => offlineIds.has(i.id));
     const savedBytes = saved.reduce((s, i) => s + (i.size || 0), 0);
-    const missing = pl.items.length - saved.length;
+    const missing = pl.items.filter(i => i.kind !== 'device' && !offlineIds.has(i.id)).length;
     let info;
     if (pl.mode === 'offline') {
       info = `Offline: plays from this device, no connection needed. ${saved.length}/${pl.items.length} saved (${fmtSize(savedBytes)}).`;
@@ -1282,6 +1470,7 @@
         <button class="small-btn" data-act="play-all" ${pl.items.length ? '' : 'disabled'}>▶ Play all</button>
       </div>
       <div class="pl-tools">
+        <button class="small-btn accent" data-act="add-items">+ Add</button>
         <div class="pill-group">
           <button class="pill ${pl.mode === 'online' ? 'active' : ''}" data-act="mode" data-mode="online">Online</button>
           <button class="pill ${pl.mode === 'offline' ? 'active' : ''}" data-act="mode" data-mode="offline">Offline</button>
@@ -1294,7 +1483,13 @@
       ${pl.items.length ? pl.items.map((it, i) => {
         let badge;
         if (busy[it.id] != null) badge = `<span class="badge busy" id="st-${escAttr(it.id)}">saving ${busy[it.id]}%</span>`;
-        else if (offlineIds.has(it.id)) badge = '<span class="badge saved">saved offline</span>';
+        else if (it.kind === 'device') badge = onThisDevice(it)
+          ? (offlineIds.has(it.id) ? '<span class="badge local">this device</span>' : '<span class="badge busy">missing</span>')
+          : `<span class="badge busy">only on ${esc(it.deviceName || 'another device')}</span>`;
+        else if (offlineIds.has(it.id)) badge = '<span class="badge saved">saved offline</span>'
+          + (it.kind === 'link' ? '<span class="badge cloud">link</span>' : '');
+        else if (it.kind === 'link') badge = '<span class="badge cloud">link · via Mac</span>'
+          + (pl.mode === 'offline' ? '<span class="badge busy">not saved</span>' : '');
         else if (findLocal(it.name)) badge = '<span class="badge local">local</span>';
         else badge = pl.mode === 'offline' ? '<span class="badge busy">not saved</span>' : '<span class="badge cloud">onedrive</span>';
         return `
@@ -1302,7 +1497,7 @@
             <span class="row-num">${i + 1}</span>
             <div class="row-main">
               <div class="row-title">${esc(it.name)}</div>
-              <div class="row-meta">${fmtSize(it.size)}${badge}</div>
+              <div class="row-meta">${it.kind === 'link' ? esc(hostOf(it.url)) : fmtSize(it.size)}${badge}</div>
             </div>
             <div class="row-actions">
               <button class="small-btn" data-act="play" data-i="${i}">▶</button>
@@ -1310,7 +1505,7 @@
               <button class="small-btn ghost" data-act="remove" data-i="${i}">✕</button>
             </div>
           </div>`;
-      }).join('') : `<div class="empty">Empty playlist. Go to the Library tab and tap <b>+ Playlist</b> on a video or song.</div>`}`;
+      }).join('') : `<div class="empty">Empty playlist. Tap <b>+ Add</b> to pick videos from OneDrive or this device, or paste a link.</div>`}`;
     markPlayingRow();
     const line = await storageLine();
     if (pl.mode === 'offline' && line && $('plInfo')) $('plInfo').textContent = `${info} ${line}`;
@@ -1356,6 +1551,7 @@
         break;
       }
       case 'dl-missing': downloadMissing(pl); break;
+      case 'add-items': openAdd(pl); break;
     }
   });
 
@@ -1374,14 +1570,16 @@
   let downloading = false;
   async function downloadMissing(pl) {
     if (downloading) return;
-    if (!account) { toast('Connect OneDrive to save files on this device'); return; }
+    const todo = pl.items.filter(x => x.kind !== 'device' && !offlineIds.has(x.id));
+    if (!todo.length) return;
+    if (!account && todo.some(x => !x.kind)) { toast('Connect OneDrive to save files on this device'); return; }
     if (!navigator.onLine) { toast("You're offline — the download will need a connection"); return; }
     downloading = true;
     // Ask the browser not to clear these files when space runs low.
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     let failed = 0;
     try {
-      for (const it of pl.items.filter(x => !offlineIds.has(x.id))) {
+      for (const it of todo) {
         busy[it.id] = 0;
         renderPlaylistDetail();
         try {
@@ -1405,6 +1603,180 @@
     toast(failed ? `${failed} file(s) couldn't be saved — tap “Download missing” to retry`
                  : `“${pl.name}” is ready to play offline`);
   }
+
+  // =====================================================================
+  // + Add: OneDrive media, files of this device, or a link
+  // =====================================================================
+  const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  const add = { pl: null, src: 'onedrive', odPicked: new Set(), files: [], linkChecked: null };
+
+  function addItems(pl, items) {
+    const fresh = items.filter(it => !pl.items.some(x => x.id === it.id || (it.url && x.url === it.url)));
+    if (!fresh.length) { toast('Already in this playlist'); return 0; }
+    pl.items.push(...fresh);
+    savePlaylists();
+    renderPlaylistDetail();
+    renderPlaylists();
+    if (pl.mode === 'offline') downloadMissing(pl);
+    return fresh.length;
+  }
+
+  function openAdd(pl) {
+    Object.assign(add, { pl, odPicked: new Set(), files: [], linkChecked: null });
+    $('addPlName').textContent = pl.name;
+    $('addOdSearch').value = ''; $('addLinkUrl').value = ''; $('addLinkName').value = '';
+    $('addDeviceUpload').checked = !!account;
+    $('addDeviceUpload').disabled = !account;
+    setAddStatus('');
+    renderAddDevice();
+    showAddSrc(add.src);
+    $('addBackdrop').classList.add('open');
+  }
+  const closeAdd = () => $('addBackdrop').classList.remove('open');
+  $('addCancel').addEventListener('click', closeAdd);
+  document.querySelectorAll('.add-pill').forEach(b => b.addEventListener('click', () => showAddSrc(b.dataset.src)));
+
+  function showAddSrc(src) {
+    add.src = src;
+    document.querySelectorAll('.add-pill').forEach(b => b.classList.toggle('active', b.dataset.src === src));
+    for (const name of ['onedrive', 'device', 'link']) $('addPane-' + name).hidden = name !== src;
+    if (src === 'onedrive') loadAddOneDrive();
+    if (src === 'link') setTimeout(() => $('addLinkUrl').focus(), 50);
+    updateAddButton();
+  }
+  function updateAddButton() {
+    const btn = $('addConfirm');
+    if (add.src === 'onedrive') { btn.textContent = add.odPicked.size ? `Add ${add.odPicked.size}` : 'Add'; btn.disabled = !add.odPicked.size; }
+    if (add.src === 'device') { btn.textContent = add.files.length ? `Add ${add.files.length}` : 'Add'; btn.disabled = !add.files.length; }
+    if (add.src === 'link') { btn.textContent = add.linkChecked === false ? 'Add anyway' : 'Add link'; btn.disabled = false; }
+  }
+
+  // ---- OneDrive ----
+  async function loadAddOneDrive() {
+    const box = $('addOdList');
+    if (!account) { box.innerHTML = `<div class="empty">Connect OneDrive first.</div>`; return; }
+    if (!libraryCache) {
+      if (!navigator.onLine) { box.innerHTML = `<div class="empty">You're offline.</div>`; return; }
+      box.innerHTML = `<p class="pl-info"><span class="spin"></span> Loading your OneDrive…</p>`;
+      try { libraryCache = await fetchLibrary(); }
+      catch (err) { box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
+    }
+    renderAddOneDrive();
+  }
+  function renderAddOneDrive() {
+    const q = $('addOdSearch').value.trim().toLowerCase();
+    const list = (libraryCache || []).filter(it => !q || it.name.toLowerCase().includes(q))
+      .sort((a, b) => Date.parse(b.date || 0) - Date.parse(a.date || 0));
+    const box = $('addOdList');
+    if (!list.length) {
+      box.innerHTML = `<div class="empty">${libraryCache && libraryCache.length ? 'No match.' : `Nothing in “${esc(CFG.folder)}” yet.`}</div>`;
+      return;
+    }
+    box.innerHTML = list.map(it => {
+      const inPl = add.pl.items.some(x => x.id === it.id);
+      return `<label class="add-item${inPl ? ' in-pl' : ''}">
+        <input type="checkbox" data-od="${escAttr(it.id)}" ${add.odPicked.has(it.id) || inPl ? 'checked' : ''} ${inPl ? 'disabled' : ''}>
+        <span class="ai-name">${esc(it.name)}</span>
+        <span class="ai-meta">${inPl ? 'added' : fmtSize(it.size)}</span></label>`;
+    }).join('');
+  }
+  $('addOdSearch').addEventListener('input', renderAddOneDrive);
+  $('addOdList').addEventListener('change', e => {
+    const cb = e.target.closest('input[data-od]'); if (!cb) return;
+    cb.checked ? add.odPicked.add(cb.dataset.od) : add.odPicked.delete(cb.dataset.od);
+    updateAddButton();
+  });
+
+  // ---- This device ----
+  $('addDevicePick').addEventListener('click', () => $('addDeviceInput').click());
+  $('addDeviceInput').addEventListener('change', e => {
+    add.files = [...add.files, ...[...e.target.files].filter(f => !add.files.some(x => x.name === f.name && x.size === f.size))];
+    e.target.value = '';
+    renderAddDevice();
+    updateAddButton();
+  });
+  function renderAddDevice() {
+    $('addDeviceList').innerHTML = add.files.map((f, i) => `<label class="add-item">
+      <input type="checkbox" checked data-file="${i}"><span class="ai-name">${esc(f.name)}</span>
+      <span class="ai-meta">${fmtSize(f.size)}</span></label>`).join('');
+  }
+  $('addDeviceList').addEventListener('change', e => {
+    const cb = e.target.closest('input[data-file]'); if (!cb || cb.checked) return;
+    add.files.splice(Number(cb.dataset.file), 1);
+    renderAddDevice(); updateAddButton();
+  });
+
+  // ---- Link ----
+  const setAddStatus = (t, cls = '') => { const el = $('addLinkStatus'); el.textContent = t; el.className = 'add-status ' + cls; };
+  $('addLinkUrl').addEventListener('input', () => { add.linkChecked = null; setAddStatus(''); updateAddButton(); });
+  $('addLinkUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('addConfirm').click(); } });
+  $('addLinkName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('addConfirm').click(); } });
+
+  $('addConfirm').addEventListener('click', async () => {
+    const btn = $('addConfirm');
+    if (btn.disabled) return;
+    const pl = add.pl;
+    if (add.src === 'onedrive') {
+      const items = (libraryCache || []).filter(it => add.odPicked.has(it.id))
+        .map(it => ({ id: it.id, name: it.name, size: it.size, mime: it.mime }));
+      const n = addItems(pl, items);
+      if (n) toast(`Added ${n} to “${pl.name}”`);
+      closeAdd();
+      return;
+    }
+    if (add.src === 'device') {
+      btn.disabled = true;
+      const upload = $('addDeviceUpload').checked && account && navigator.onLine;
+      const items = [];
+      let failed = 0;
+      for (const [i, f] of add.files.entries()) {
+        btn.textContent = `${i + 1}/${add.files.length}…`;
+        try {
+          if (upload) {
+            const it = await uploadToOneDrive(f, f.name, pct => { btn.textContent = `${i + 1}/${add.files.length} · ${pct}%`; });
+            const od = { id: it.id, name: it.name, size: it.size,
+              mime: (it.file && it.file.mimeType) || f.type || guessMime(f.name), date: it.lastModifiedDateTime };
+            libraryCache = [od, ...(libraryCache || [])];
+            items.push({ id: od.id, name: od.name, size: od.size, mime: od.mime });
+          } else {
+            const id = 'dev-' + uid();
+            await offlinePut({ id, name: f.name, mime: f.type || guessMime(f.name), size: f.size, savedAt: Date.now(), blob: f });
+            offlineIds.add(id);
+            items.push({ id, kind: 'device', device: DEVICE_ID, deviceName: DEVICE_NAME,
+              name: f.name, size: f.size, mime: f.type || guessMime(f.name) });
+          }
+        } catch (err) { failed++; console.warn('Add file failed', f.name, err); }
+      }
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      const n = items.length ? addItems(pl, items) : 0;
+      toast(failed ? `${n} added, ${failed} failed (not enough space, or OneDrive error)` : `Added ${n} to “${pl.name}”`);
+      btn.disabled = false;
+      closeAdd();
+      return;
+    }
+    // link
+    const url = normalizeUrl($('addLinkUrl').value);
+    if (!url) { setAddStatus('Paste a valid link first.', 'err'); $('addLinkUrl').focus(); return; }
+    let name = $('addLinkName').value.trim();
+    if (add.linkChecked !== false && CFG.apiBase) {
+      btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Checking';
+      setAddStatus('Checking the link on your Mac… (up to a minute for some sites)');
+      try {
+        const s = await linkSource({ url });
+        name = name || s.title;
+        setAddStatus(`Plays ✓ (${s.type === 'hls' ? 'stream' : 'file'})`, 'ok');
+      } catch (err) {
+        add.linkChecked = false;
+        setAddStatus(`${err.message} You can still add it and try later.`, 'err');
+        btn.disabled = false; updateAddButton();
+        return;
+      }
+      btn.disabled = false; updateAddButton();
+    }
+    const n = addItems(pl, [{ id: 'link-' + uid(), kind: 'link', url, name: name || defaultFavName(url) }]);
+    if (n) toast(`Link added to “${pl.name}”`);
+    closeAdd();
+  });
 
   // Add-to-playlist picker
   let pickerItem = null;
