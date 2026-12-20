@@ -153,6 +153,12 @@
   .fav-link:hover .row-title { color: var(--accent); }
   .fav-url { font-size: .62rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 
+  .sync-row { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 10px; }
+  .sync-row .sync-note { margin-top: 0; flex: 1; }
+  .sync-bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; border: 1.5px solid var(--card-border); border-radius: 10px; background: var(--card); margin-bottom: 14px; }
+  .sync-bar .sync-note { flex: 1; margin: 0; text-align: left; min-width: 0; line-height: 1.4; }
+  .sync-bar .small-btn { padding: 8px 14px; }
+
   /* Modals */
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
   .modal-backdrop.open { display: flex; }
@@ -247,6 +253,7 @@
 
   <!-- LIBRARY -->
   <section class="tab-panel" id="tab-library">
+    <div class="sync-bar"><p class="sync-note" id="libSyncNote">Not synced yet.</p><button class="small-btn blue" id="libSyncBtn">⟳ Sync</button></div>
     <div class="section-head">
       <h2>Library</h2>
       <button class="small-btn ghost" id="refreshLibBtn">Refresh</button>
@@ -268,6 +275,7 @@
 
   <!-- PLAYLISTS -->
   <section class="tab-panel" id="tab-playlists">
+    <div class="sync-bar"><p class="sync-note" id="syncNote">Not synced yet.</p><button class="small-btn blue" id="plSyncBtn">⟳ Sync</button></div>
     <div id="playlistsView">
       <div class="section-head">
         <input id="newPlName" placeholder="New playlist name" maxlength="80">
@@ -276,11 +284,11 @@
       <div id="playlistsList"></div>
     </div>
     <div id="playlistDetail" style="display:none"></div>
-    <p class="sync-note" id="syncNote"></p>
   </section>
 
   <!-- FAVORITES -->
   <section class="tab-panel" id="tab-favorites">
+    <div class="sync-bar"><p class="sync-note" id="favSyncNote">Not synced yet.</p><button class="small-btn blue" id="favSyncBtn">⟳ Sync</button></div>
     <div class="fav-form">
       <input id="favUrl" placeholder="Paste a link…" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
       <input id="favName" placeholder="Name (optional)" maxlength="120">
@@ -291,7 +299,6 @@
     </div>
     <input class="fav-search" id="favSearch" placeholder="Search favorites…">
     <div id="favList"></div>
-    <p class="sync-note" id="favSyncNote"></p>
   </section>
 
   <div class="footer">
@@ -788,6 +795,12 @@
   function updateOnlineNote() { $('offlineNote').classList.toggle('show', !navigator.onLine); }
   window.addEventListener('online', () => { updateOnlineNote(); pullPlaylists(); pullFavorites(); });
   window.addEventListener('offline', updateOnlineNote);
+  let lastAutoSync = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || Date.now() - lastAutoSync < 15000) return;
+    lastAutoSync = Date.now();
+    pullPlaylists(); pullFavorites();
+  });
   updateOnlineNote();
 
   // =====================================================================
@@ -911,7 +924,7 @@
 
   // ---- Merged list ----
   const rowId = r => (r.od ? r.od.id : 'local:' + nameKey(r.name));
-  function mergeLibrary() {
+  function mergeLibrary(source = libSource) {
     const rows = new Map();
     for (const it of (libraryCache || [])) {
       rows.set(nameKey(it.name), { name: it.name, size: it.size, date: it.date ? Date.parse(it.date) : 0, od: it, local: null });
@@ -922,8 +935,8 @@
       else rows.set(nameKey(f.name), { name: f.name, size: f.size, date: f.lastModified || 0, od: null, local: f });
     }
     let list = [...rows.values()];
-    if (libSource === 'onedrive') list = list.filter(r => r.od);
-    if (libSource === 'local') list = list.filter(r => r.local);
+    if (source === 'onedrive') list = list.filter(r => r.od);
+    if (source === 'local') list = list.filter(r => r.local);
     return list.sort((a, b) => b.date - a.date);
   }
 
@@ -938,6 +951,55 @@
     renderLibrary();
   }
   $('refreshLibBtn').addEventListener('click', () => loadLibrary(true));
+
+  async function withBusy(btn, fn) {
+    if (btn.disabled) return;
+    const label = btn.textContent;
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Sync';
+    try { await fn(); } finally { btn.disabled = false; btn.textContent = label; }
+  }
+  const setLibNote = t => { $('libSyncNote').textContent = t; };
+
+  async function syncLibrary() {
+    if (!account) { setLibNote('Connect OneDrive first.'); return; }
+    if (!navigator.onLine) { setLibNote("You're offline — try again with a connection."); return; }
+    setLibNote('Reading OneDrive…');
+    await loadLibrary(true);
+    if (odStatus !== 'ok') { setLibNote(`OneDrive sync failed (${odStatus}) — tap ⟳ Sync to retry.`); return; }
+
+    const missing = mergeLibrary('all').filter(r => r.local && !r.od);
+    let uploaded = 0, failed = 0;
+    if (missing.length) {
+      const bytes = missing.reduce((n, r) => n + (r.size || 0), 0);
+      const ok = confirm(`${missing.length} file(s) in your local folder are not on OneDrive yet (${fmtSize(bytes)}).\n\nUpload them now?`);
+      if (ok) {
+        for (const [i, r] of missing.entries()) {
+          try {
+            const file = await r.local.getFile();
+            const item = await uploadToOneDrive(file, r.name, pct =>
+              setLibNote(`Uploading ${i + 1}/${missing.length} · ${r.name} · ${pct}%`));
+            libraryCache = [{ id: item.id, name: item.name, size: item.size,
+              mime: (item.file && item.file.mimeType) || guessMime(item.name), date: item.lastModifiedDateTime },
+              ...(libraryCache || [])];
+            uploaded++;
+          } catch (err) {
+            failed++;
+            console.warn('Upload failed', r.name, err);
+          }
+          renderLibrary();
+        }
+      }
+    }
+    const all = mergeLibrary('all');
+    const onOd = all.filter(r => r.od).length, localOnly = all.filter(r => r.local && !r.od).length;
+    const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    let msg = `Library: ${onOd} on OneDrive`;
+    if (localFiles) msg += ` · ${localOnly} only on this device`;
+    if (uploaded) msg += ` · ${uploaded} uploaded`;
+    if (failed) msg += ` · ${failed} failed (tap ⟳ Sync to retry)`;
+    setLibNote(`${msg} · synced at ${at}`);
+  }
+  $('libSyncBtn').addEventListener('click', () => withBusy($('libSyncBtn'), syncLibrary));
   document.querySelectorAll('.src-pill').forEach(btn => btn.addEventListener('click', () => {
     document.querySelectorAll('.src-pill').forEach(x => x.classList.toggle('active', x === btn));
     libSource = btn.dataset.src;
@@ -1016,49 +1078,116 @@
   });
 
   // =====================================================================
+  // Synced lists (playlists, favorites): this device + one JSON file in OneDrive.
+  // Both sides are merged item by item: the most recent edit wins, deletions are
+  // remembered for 90 days so another device can't bring an item back.
+  // =====================================================================
+  function makeSync(o) {
+    const delKey = o.storeKey + 'Deleted';
+    let deleted = {};
+    try { deleted = JSON.parse(localStorage.getItem(delKey) || '{}') || {}; } catch { deleted = {}; }
+    const strip = x => { const { updatedAt, ...rest } = x; return JSON.stringify(rest); };
+    const ts = x => x.updatedAt || x.createdAt || 0;
+    let snap = new Map(o.get().map(x => [x.id, strip(x)]));
+    let running = null, again = false;
+
+    function persist() {
+      localStorage.setItem(o.storeKey, JSON.stringify(o.get()));
+      localStorage.setItem(delKey, JSON.stringify(deleted));
+    }
+    // Marks what changed since the last save, and what was deleted.
+    function stamp() {
+      const now = Date.now(), ids = new Set();
+      for (const x of o.get()) { ids.add(x.id); if (snap.get(x.id) !== strip(x)) x.updatedAt = now; }
+      for (const id of snap.keys()) if (!ids.has(id)) deleted[id] = now;
+      snap = new Map(o.get().map(x => [x.id, strip(x)]));
+      persist();
+    }
+    function merge(local, remote, remoteDeleted) {
+      const del = { ...(remoteDeleted || {}) };
+      for (const [id, t] of Object.entries(deleted)) del[id] = Math.max(del[id] || 0, t);
+      const cutoff = Date.now() - 90 * 864e5;
+      for (const id of Object.keys(del)) if (del[id] < cutoff) delete del[id];
+      const byId = new Map();
+      for (const x of [...remote, ...local]) {
+        if (!x || !x.id) continue;
+        const cur = byId.get(x.id);
+        if (!cur || ts(x) >= ts(cur)) byId.set(x.id, x);
+      }
+      const list = [...byId.values()]
+        .filter(x => !(del[x.id] && del[x.id] >= ts(x)))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      return { list, del };
+    }
+    const filePath = () => `/me/drive/root:/${folderPath()}/${o.name}`;
+    // Reads through the file's download link: a plain GET, no redirect to follow.
+    async function readRemote() {
+      const meta = await graph(filePath());
+      if (meta.status === 404) return { list: [], deleted: {}, exists: false };
+      if (!meta.ok) throw new Error(`read ${meta.status}`);
+      const link = (await meta.json())['@microsoft.graph.downloadUrl'];
+      if (!link) throw new Error('no download link');
+      const res = await fetch(link, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`download ${res.status}`);
+      const text = await res.text();
+      const data = text ? JSON.parse(text) : {};
+      return { list: Array.isArray(data[o.field]) ? data[o.field] : [], deleted: data.deleted || {}, exists: true };
+    }
+    function sync() {
+      if (running) { again = true; return running; }
+      running = (async () => {
+        try {
+          do {
+            again = false;
+            if (!account) { o.note('Saved on this device only — connect OneDrive to see it on your other devices.'); break; }
+            if (!navigator.onLine) { o.note("Saved on this device — will sync when you're back online."); break; }
+            o.note('Syncing with OneDrive…');
+            try {
+              const remote = await readRemote();
+              const { list, del } = merge(o.get(), remote.list, remote.deleted);
+              const localChanged = JSON.stringify(list) !== JSON.stringify(o.get());
+              o.set(list); deleted = del;
+              snap = new Map(list.map(x => [x.id, strip(x)]));
+              persist();
+              if (localChanged) o.render();
+              const remoteStale = !remote.exists || JSON.stringify(list) !== JSON.stringify(remote.list)
+                || JSON.stringify(del) !== JSON.stringify(remote.deleted || {});
+              if (remoteStale) {
+                const put = await graph(filePath() + ':/content', {
+                  method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ version: 2, updatedAt: new Date().toISOString(), [o.field]: list, deleted: del }),
+                });
+                if (!put.ok) throw new Error(`save ${put.status}`);
+              }
+              const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              o.note(`${o.label}: ${list.length} · synced with OneDrive at ${at}`);
+            } catch (err) {
+              o.note(`OneDrive sync failed (${err.message}) — kept on this device. Tap ⟳ Sync to retry.`);
+            }
+          } while (again);
+        } finally { running = null; }
+      })();
+      return running;
+    }
+    return { save: async () => { stamp(); await sync(); }, sync };
+  }
+
+  // =====================================================================
   // Playlists — kept in OneDrive (zvl-playlists.json) with a copy on this device
   // =====================================================================
   let playlists = [];
   let openPlaylistId = null;
   const busy = {}; // itemId -> download progress %
   try { playlists = JSON.parse(localStorage.getItem('zvlPlaylists') || '[]'); } catch { playlists = []; }
-  const playlistsFile = () => `/me/drive/root:/${folderPath()}/zvl-playlists.json:/content`;
   const setSyncNote = t => { $('syncNote').textContent = t; };
-
-  async function savePlaylists() {
-    localStorage.setItem('zvlPlaylists', JSON.stringify(playlists));
-    localStorage.setItem('zvlPlaylistsDirty', '1');
-    await pushPlaylists();
-  }
-  async function pushPlaylists() {
-    if (!account || !navigator.onLine) { setSyncNote('Saved on this device — will sync to OneDrive when online.'); return; }
-    try {
-      const res = await graph(playlistsFile(), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), playlists }),
-      });
-      if (!res.ok) throw new Error(res.status);
-      localStorage.removeItem('zvlPlaylistsDirty');
-      setSyncNote('Playlists saved to OneDrive.');
-    } catch { setSyncNote('Saved on this device — OneDrive sync will retry later.'); }
-  }
-  // Changes made on this device win; otherwise OneDrive's copy is the reference.
-  async function pullPlaylists() {
-    if (!account || !navigator.onLine) return;
-    if (localStorage.getItem('zvlPlaylistsDirty') === '1') { await pushPlaylists(); return; }
-    try {
-      const res = await graph(playlistsFile());
-      if (res.status === 404) return;
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data.playlists)) {
-        playlists = data.playlists;
-        localStorage.setItem('zvlPlaylists', JSON.stringify(playlists));
-        renderPlaylists();
-        setSyncNote('Playlists up to date with OneDrive.');
-      }
-    } catch { /* keep the local copy */ }
-  }
+  const plSync = makeSync({
+    name: 'zvl-playlists.json', field: 'playlists', storeKey: 'zvlPlaylists', label: 'Playlists',
+    get: () => playlists, set: v => { playlists = v; }, note: setSyncNote,
+    render: () => { renderPlaylists(); cleanupOffline().catch(() => {}); },
+  });
+  const savePlaylists = () => plSync.save();
+  const pullPlaylists = () => plSync.sync();
+  $('plSyncBtn').addEventListener('click', () => withBusy($('plSyncBtn'), () => plSync.sync()));
 
   function createPlaylist(name) {
     name = (name || '').trim();
@@ -1651,42 +1780,14 @@
   // =====================================================================
   let favorites = [];
   try { favorites = JSON.parse(localStorage.getItem('zvlFavorites') || '[]'); } catch { favorites = []; }
-  const favoritesFile = () => `/me/drive/root:/${folderPath()}/zvl-favorites.json:/content`;
   const setFavNote = t => { $('favSyncNote').textContent = t; };
-
-  async function saveFavorites() {
-    localStorage.setItem('zvlFavorites', JSON.stringify(favorites));
-    localStorage.setItem('zvlFavoritesDirty', '1');
-    await pushFavorites();
-  }
-  async function pushFavorites() {
-    if (!account || !navigator.onLine) { setFavNote('Saved on this device — will sync to OneDrive when online.'); return; }
-    try {
-      const res = await graph(favoritesFile(), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), favorites }),
-      });
-      if (!res.ok) throw new Error(res.status);
-      localStorage.removeItem('zvlFavoritesDirty');
-      setFavNote('Favorites saved to OneDrive.');
-    } catch { setFavNote('Saved on this device — OneDrive sync will retry later.'); }
-  }
-  // Same rule as playlists: unsynced changes on this device win.
-  async function pullFavorites() {
-    if (!account || !navigator.onLine) return;
-    if (localStorage.getItem('zvlFavoritesDirty') === '1') { await pushFavorites(); return; }
-    try {
-      const res = await graph(favoritesFile());
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data.favorites)) {
-        favorites = data.favorites;
-        localStorage.setItem('zvlFavorites', JSON.stringify(favorites));
-        renderFavorites();
-        setFavNote('Favorites up to date with OneDrive.');
-      }
-    } catch { /* keep the local copy */ }
-  }
+  const favSync = makeSync({
+    name: 'zvl-favorites.json', field: 'favorites', storeKey: 'zvlFavorites', label: 'Favorites',
+    get: () => favorites, set: v => { favorites = v; }, note: setFavNote, render: () => renderFavorites(),
+  });
+  const saveFavorites = () => favSync.save();
+  const pullFavorites = () => favSync.sync();
+  $('favSyncBtn').addEventListener('click', () => withBusy($('favSyncBtn'), () => favSync.sync()));
 
   function normalizeUrl(raw) {
     let u = (raw || '').trim();
