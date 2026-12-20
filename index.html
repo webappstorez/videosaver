@@ -404,6 +404,10 @@
       <input id="cfgFolder" placeholder="ReClip Downloads">
       <small>Where downloads are synced and playlists are stored.</small>
     </div>
+    <div class="sync-bar" style="margin:4px 0 0">
+      <p class="sync-note" id="cfgSyncNote">All these settings (and the player's background and repeat choices) are saved in OneDrive and shared by your devices.</p>
+      <button class="small-btn blue" id="cfgSyncBtn">⟳ Sync now</button>
+    </div>
     <div class="modal-actions">
       <button class="btn-cancel" id="settingsCancel">Cancel</button>
       <button class="btn-save" id="settingsSave">Save</button>
@@ -485,12 +489,12 @@
       redirect: $('cfgRedirect').value.trim() || DEFAULTS.redirect,
       authority: $('cfgAuthority').value,
       folder: ($('cfgFolder').value.trim() || DEFAULTS.folder).replace(/^\/+|\/+$/g, ''),
+      updatedAt: Date.now(),
     };
     localStorage.setItem('zvlCfg', JSON.stringify(CFG));
     closeSettings();
     showCfgLabels();
-    initMsal();
-    if (oldFolder !== CFG.folder) { libraryCache = null; pullPlaylists(); pullFavorites(); }
+    initMsal();     // signs in again and syncs the settings once ready
   }
   $('settingsBtn').addEventListener('click', openSettings);
   $('settingsCancel').addEventListener('click', closeSettings);
@@ -539,8 +543,7 @@
         account = accounts[0] || null;
         if (account) {
           setOdUi(true, `Connected as ${account.username}`);
-          pullPlaylists();
-          pullFavorites();
+          syncSettings().finally(() => { pullPlaylists(); pullFavorites(); });
         } else {
           setOdUi(false, 'OneDrive not connected');
         }
@@ -802,7 +805,7 @@
   }
   applyPlayerLayout();
 
-  $('bgToggle').addEventListener('change', () => {
+  $('bgToggle').addEventListener('change', e => {
     // Switching keeps the same file and position.
     const from = activeEl();
     const pos = from.currentTime, wasPlaying = !from.paused, src = from.currentSrc || from.src;
@@ -810,6 +813,7 @@
     backgroundMode = $('bgToggle').checked;
     localStorage.setItem('zvlBackground', backgroundMode ? '1' : '0');
     applyPlayerLayout();
+    if (e.isTrusted) settingsTouched();
     const cur = player.queue[player.index];
     if (cur && (hlsInstance || (cur.kind === 'link' && !String(src).startsWith('blob:')))) {
       detachHls();
@@ -907,6 +911,7 @@
     repeatMode = { off: 'all', all: 'one', one: 'off' }[repeatMode];
     localStorage.setItem('zvlRepeat', repeatMode);
     showRepeat();
+    settingsTouched();
   });
   const nextIndex = () => (player.index < player.queue.length - 1 ? player.index + 1
     : (repeatMode !== 'off' && player.queue.length ? 0 : -1));
@@ -2146,6 +2151,135 @@
       if (cardData[i].status === 'done' && !cardData[i].synced) await syncCard(i);
     }
   }
+
+
+  // ---------------------------------------------------------------------
+  // Settings shared through OneDrive (Apps/ZacVideoLoader/settings.json):
+  // Backend URL and OneDrive folder. The most recent Save wins; a device that
+  // was never saved takes OneDrive's copy; a local address (127.0.0.1) is never shared.
+  // ---------------------------------------------------------------------
+  const SETTINGS_PATH = '/me/drive/root:/Apps/ZacVideoLoader/settings.json';
+  const isLocalApi = u => /^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(u || '');
+  const setCfgNote = (t, cls = '') => { const el = $('cfgSyncNote'); el.textContent = t; el.style.color = cls === 'err' ? 'var(--error)' : ''; };
+  let settingsRunning = null;
+
+  async function readRemoteSettings() {
+    const meta = await graph(SETTINGS_PATH);
+    if (meta.status === 404) return null;
+    if (!meta.ok) throw new Error(`read ${meta.status}`);
+    const link = (await meta.json())['@microsoft.graph.downloadUrl'];
+    const res = await fetch(link, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`download ${res.status}`);
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  function applyRemoteSettings(remote) {
+    const before = JSON.stringify(CFG);
+    const oldFolder = CFG.folder, oldAuth = CFG.clientId + '|' + CFG.authority + '|' + CFG.redirect;
+    if (remote.folder) CFG.folder = String(remote.folder).replace(/^\/+|\/+$/g, '');
+    // A local address only means something on the device that saved it.
+    if (remote.apiBase && (!isLocalApi(remote.apiBase) || remote.deviceId === DEVICE_ID)) {
+      CFG.apiBase = String(remote.apiBase).replace(/\/+$/, '');
+    } else if (remote.sharedApiBase) {
+      CFG.apiBase = String(remote.sharedApiBase).replace(/\/+$/, '');
+    }
+    if (remote.clientId) CFG.clientId = remote.clientId;
+    if (remote.authority) CFG.authority = remote.authority;
+    // The redirect address belongs to one page address (GitHub Pages or the Mac's page).
+    if (remote.redirects && remote.redirects[location.origin]) CFG.redirect = remote.redirects[location.origin];
+    if (remote.player) {
+      if (typeof remote.player.background === 'boolean' && remote.player.background !== backgroundMode) {
+        $('bgToggle').checked = remote.player.background;
+        $('bgToggle').dispatchEvent(new Event('change'));
+      }
+      if (['off', 'all', 'one'].includes(remote.player.repeat) && remote.player.repeat !== repeatMode) {
+        repeatMode = remote.player.repeat; localStorage.setItem('zvlRepeat', repeatMode); showRepeat();
+      }
+    }
+    CFG.updatedAt = remote.updatedAt || Date.now();
+    localStorage.setItem('zvlCfg', JSON.stringify(CFG));
+    showCfgLabels();
+    if ($('modalBackdrop').classList.contains('open')) openSettings();     // refresh the fields
+    if (oldFolder !== CFG.folder) { libraryCache = null; pullPlaylists(); pullFavorites(); }
+    if (oldAuth !== CFG.clientId + '|' + CFG.authority + '|' + CFG.redirect) initMsal();
+    return before !== JSON.stringify({ ...CFG, updatedAt: JSON.parse(before).updatedAt });
+  }
+
+  async function pushSettings(remote) {
+    if (!CFG.updatedAt) { CFG.updatedAt = Date.now(); localStorage.setItem('zvlCfg', JSON.stringify(CFG)); }
+    const redirects = { ...((remote && remote.redirects) || {}) };
+    if (CFG.redirect) redirects[location.origin] = CFG.redirect;
+    const shared = CFG.apiBase && !isLocalApi(CFG.apiBase) ? CFG.apiBase
+      : ((remote && (remote.sharedApiBase || (!isLocalApi(remote.apiBase) && remote.apiBase))) || '');
+    const body = {
+      version: 2, updatedAt: CFG.updatedAt, from: DEVICE_NAME, deviceId: DEVICE_ID,
+      apiBase: CFG.apiBase || '', sharedApiBase: shared, folder: CFG.folder,
+      clientId: CFG.clientId, authority: CFG.authority, redirects,
+      player: { background: backgroundMode, repeat: repeatMode },
+    };
+    const res = await graph(SETTINGS_PATH + ':/content', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`save ${res.status}`);
+  }
+
+  // A player preference changed: count it as a settings change and share it.
+  function settingsTouched() {
+    CFG.updatedAt = Date.now();
+    localStorage.setItem('zvlCfg', JSON.stringify(CFG));
+    if (account && navigator.onLine) syncSettings();
+  }
+
+  // explicit = the user tapped Sync now: with nothing in OneDrive yet, this device's settings go up.
+  function syncSettings(explicit = false) {
+    if (settingsRunning) return settingsRunning;
+    settingsRunning = (async () => {
+      if (!account) { setCfgNote('Connect OneDrive first.', 'err'); return; }
+      if (!navigator.onLine) { setCfgNote("You're offline.", 'err'); return; }
+      setCfgNote('Syncing settings with OneDrive…');
+      try {
+        const remote = await readRemoteSettings();
+        const localTs = CFG.updatedAt || 0, remoteTs = remote ? (remote.updatedAt || 0) : -1;
+        const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        if (remote && remoteTs > localTs) {
+          const changed = applyRemoteSettings(remote);
+          setCfgNote(changed ? `Settings loaded from OneDrive (saved on ${remote.from || 'another device'}) · ${at}`
+                             : `Settings up to date · ${at}`);
+          if (changed) toast('Settings updated from OneDrive');
+        } else if ((localTs && localTs > remoteTs) || (explicit && !remote)) {
+          await pushSettings(remote);
+          setCfgNote(`Settings saved to OneDrive · ${at}`);
+        } else {
+          setCfgNote(`Settings up to date · ${at}`);
+        }
+      } catch (err) {
+        setCfgNote(`Settings sync failed (${err.message}).`, 'err');
+      }
+    })().finally(() => { settingsRunning = null; });
+    return settingsRunning;
+  }
+
+  // Sync now in the modal: what was typed is saved first, then shared.
+  $('cfgSyncBtn').addEventListener('click', () => withBusy($('cfgSyncBtn'), async () => {
+    const typed = {
+      apiBase: ($('cfgApiBase').value.trim() || DEFAULTS.apiBase).replace(/\/+$/, ''),
+      clientId: $('cfgClientId').value.trim(),
+      redirect: $('cfgRedirect').value.trim() || DEFAULTS.redirect,
+      authority: $('cfgAuthority').value,
+      folder: ($('cfgFolder').value.trim() || DEFAULTS.folder).replace(/^\/+|\/+$/g, ''),
+    };
+    const edited = Object.keys(typed).some(k => typed[k] !== (CFG[k] || ''));
+    if (edited) {
+      const oldFolder = CFG.folder, oldAuth = CFG.clientId + '|' + CFG.authority + '|' + CFG.redirect;
+      Object.assign(CFG, typed, { updatedAt: Date.now() });
+      localStorage.setItem('zvlCfg', JSON.stringify(CFG));
+      showCfgLabels();
+      if (oldFolder !== CFG.folder) { libraryCache = null; pullPlaylists(); pullFavorites(); }
+      if (oldAuth !== CFG.clientId + '|' + CFG.authority + '|' + CFG.redirect) initMsal();
+    }
+    await syncSettings(true);
+  }));
 
   // =====================================================================
   // Favorites — named links, kept in OneDrive (zvl-favorites.json) + this device
