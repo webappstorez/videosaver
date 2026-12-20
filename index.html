@@ -135,6 +135,24 @@
 
   .footer { margin-top: 44px; text-align: center; font-size: .64rem; color: var(--muted); letter-spacing: .05em; text-transform: uppercase; line-height: 1.8; }
 
+  /* Rename before download */
+  .name-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .name-row label { font-size: .6rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+  .name-input { flex: 1; min-width: 0; padding: 6px 9px; border: 1.5px solid var(--card-border); border-radius: 7px; background: var(--bg); color: var(--fg); font-family: 'DM Mono', monospace; font-size: .74rem; outline: none; }
+  .name-input:focus { border-color: var(--accent); }
+  .name-ext { font-size: .66rem; color: var(--muted); }
+
+  /* Favorites */
+  .fav-form { border: 1.5px solid var(--card-border); border-radius: var(--radius); background: var(--card); padding: 12px; margin-bottom: 14px; }
+  .fav-form input { width: 100%; padding: 10px 12px; border: 1.5px solid var(--card-border); border-radius: 10px; font-family: 'DM Mono', monospace; font-size: .8rem; background: var(--bg); color: var(--fg); outline: none; margin-bottom: 8px; }
+  .fav-form input:focus { border-color: var(--accent); }
+  .fav-form .fav-actions { display: flex; gap: 8px; }
+  .fav-form .fav-actions button { flex: 1; padding: 10px; }
+  .fav-search { width: 100%; padding: 9px 12px; border: 1.5px solid var(--card-border); border-radius: 10px; font-family: 'DM Mono', monospace; font-size: .76rem; background: var(--card); color: var(--fg); outline: none; margin-bottom: 10px; }
+  .fav-link { display: block; color: inherit; text-decoration: none; min-width: 0; }
+  .fav-link:hover .row-title { color: var(--accent); }
+  .fav-url { font-size: .62rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+
   /* Modals */
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
   .modal-backdrop.open { display: flex; }
@@ -166,6 +184,11 @@
     .list-row { flex-wrap: wrap; }
     .row-actions { width: 100%; justify-content: flex-end; }
   }
+  .prog-row { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
+  .prog-wrap { flex: 1; height: 6px; background: var(--card-border); border-radius: 3px; overflow: hidden; }
+  .prog-bar { height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
+  .prog-pct { font-size: .66rem; color: var(--muted); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+  .prog-label { font-size: .66rem; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -205,6 +228,7 @@
     <button class="tab active" data-tab="download">Download</button>
     <button class="tab" data-tab="library">Library</button>
     <button class="tab" data-tab="playlists">Playlists</button>
+    <button class="tab" data-tab="favorites">Favorites</button>
   </div>
 
   <!-- DOWNLOAD -->
@@ -253,6 +277,21 @@
     </div>
     <div id="playlistDetail" style="display:none"></div>
     <p class="sync-note" id="syncNote"></p>
+  </section>
+
+  <!-- FAVORITES -->
+  <section class="tab-panel" id="tab-favorites">
+    <div class="fav-form">
+      <input id="favUrl" placeholder="Paste a link…" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input id="favName" placeholder="Name (optional)" maxlength="120">
+      <div class="fav-actions">
+        <button class="small-btn ghost" id="favPasteBtn">Paste</button>
+        <button class="small-btn accent" id="favSaveBtn">Save favorite</button>
+      </div>
+    </div>
+    <input class="fav-search" id="favSearch" placeholder="Search favorites…">
+    <div id="favList"></div>
+    <p class="sync-note" id="favSyncNote"></p>
   </section>
 
   <div class="footer">
@@ -395,7 +434,7 @@
     closeSettings();
     showCfgLabels();
     initMsal();
-    if (oldFolder !== CFG.folder) { libraryCache = null; pullPlaylists(); }
+    if (oldFolder !== CFG.folder) { libraryCache = null; pullPlaylists(); pullFavorites(); }
   }
   $('settingsBtn').addEventListener('click', openSettings);
   $('settingsCancel').addEventListener('click', closeSettings);
@@ -445,6 +484,7 @@
         if (account) {
           setOdUi(true, `Connected as ${account.username}`);
           pullPlaylists();
+          pullFavorites();
         } else {
           setOdUi(false, 'OneDrive not connected');
         }
@@ -741,11 +781,12 @@
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
     if (name === 'library') loadLibrary();
     if (name === 'playlists') { renderPlaylists(); pullPlaylists(); }
+    if (name === 'favorites') { renderFavorites(); pullFavorites(); }
   }
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
   function updateOnlineNote() { $('offlineNote').classList.toggle('show', !navigator.onLine); }
-  window.addEventListener('online', () => { updateOnlineNote(); pullPlaylists(); });
+  window.addEventListener('online', () => { updateOnlineNote(); pullPlaylists(); pullFavorites(); });
   window.addEventListener('offline', updateOnlineNote);
   updateOnlineNote();
 
@@ -1323,10 +1364,7 @@
         cardData.push({ url, status: 'loading' });
         renderCard(idx);
         try {
-          const res = await fetch(`${CFG.apiBase}/api/info`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
-          });
-          const data = await res.json();
+          const data = await infoWithProgress(idx, url);
           cardData[idx] = data.error
             ? { ...cardData[idx], status: 'info-error', error: data.error }
             : { ...cardData[idx], status: 'ready', title: data.title || '', thumbnail: data.thumbnail || '',
@@ -1344,6 +1382,59 @@
     }
   }
 
+  const AVG_KEY = 'zvlAvgResolveMs';
+  function avgResolve() {
+    const v = parseInt(localStorage.getItem(AVG_KEY) || '', 10);
+    return (v && v > 4000) ? Math.min(v, 300000) : 45000;
+  }
+  function noteResolve(ms) {
+    localStorage.setItem(AVG_KEY, String(Math.round(avgResolve() * 0.6 + ms * 0.4)));
+  }
+
+  async function infoWithProgress(idx, url) {
+    const c = cardData[idx];
+    const res = await fetch(`${CFG.apiBase}/api/info/start`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+    });
+    const started = await res.json();
+    if (started.error) return { error: started.error };
+
+    const secs = avgResolve() / 1000;
+    const t0 = Date.now();
+    let pct = 1;
+    const show = (v, stage) => {
+      pct = Math.max(pct, v);
+      c.pct = Math.min(Math.floor(pct), 99);
+      if (stage) c.stage = stage;
+      renderCard(idx);
+    };
+    c.pct = 1; c.stage = 'Starting';
+    renderCard(idx);
+
+    const creep = setInterval(() => {
+      const el = (Date.now() - t0) / 1000;
+      const p = el < secs ? 1 + 97 * (el / secs)
+        : 98 + (1 - Math.exp(-(el - secs) / Math.max(secs * 0.6, 5)));
+      show(Math.min(p, 99));
+    }, 300);
+
+    try {
+      for (;;) {
+        await new Promise(r => setTimeout(r, 400));
+        const r = await fetch(`${CFG.apiBase}/api/info/status/${started.job_id}`);
+        const st = await r.json();
+        if (st.stage) c.stage = st.stage;
+        if (st.pct && st.pct > pct && st.pct < 100) show(st.pct);
+        if (st.done) {
+          noteResolve(Date.now() - t0);
+          return st.error ? { error: st.error } : (st.result || {});
+        }
+      }
+    } finally {
+      clearInterval(creep);
+    }
+  }
+
   function renderCard(idx) {
     const c = cardData[idx];
     let el = $(`card-${idx}`);
@@ -1354,8 +1445,14 @@
     }
     if (c.status === 'loading') {
       el.className = 'card';
+      const pct = c.pct || 0;
       el.innerHTML = `<div class="card-thumb loading"></div>
-        <div class="card-body"><div class="skeleton-line medium"></div><div class="skeleton-line short"></div></div>`;
+        <div class="card-body">
+          <div class="skeleton-line medium"></div>
+          <div class="skeleton-line short"></div>
+          <div class="prog-row"><div class="prog-wrap"><div class="prog-bar" style="width:${pct}%"></div></div><span class="prog-pct">${pct}%</span></div>
+          <div class="prog-label">${esc(c.stage || 'Starting')}</div>
+        </div>`;
       return;
     }
     if (c.status === 'info-error') {
@@ -1382,6 +1479,13 @@
       ? c.formats.map(f => `<button class="q-chip${f.id === c.selectedFormatId ? ' active' : ''}" data-act="fmt" data-idx="${idx}" data-fid="${escAttr(f.id)}">${esc(f.label)}</button>`).join('')
       : '';
     let actions = '';
+    let nameRow = '';
+    if (c.status === 'ready' || c.status === 'error') {
+      // Proposed name, editable until the download starts.
+      nameRow = `<div class="name-row"><label for="name-${idx}">Name</label>
+        <input class="name-input" id="name-${idx}" data-idx="${idx}" value="${escAttr(cardName(c))}" maxlength="120" spellcheck="false">
+        <span class="name-ext">.${isAudio ? 'mp3' : 'mp4'}</span></div>`;
+    }
     if (c.status === 'ready') {
       actions = `<button class="card-dl-btn" data-act="dl" data-idx="${idx}">Download</button>${chips}`;
     } else if (c.status === 'downloading') {
@@ -1407,9 +1511,23 @@
       <div class="card-body">
         <div class="card-title">${esc(c.title || 'Untitled')}</div>
         <div class="card-meta">${esc(c.uploader)}${c.duration ? ' · ' + fmtDur(c.duration) : ''}</div>
+        ${nameRow}
         <div class="card-actions">${actions}</div>
       </div>`;
   }
+  // The name typed by the user, else a clean version of the page title.
+  function cardName(c) {
+    if (c.customName != null) return c.customName;
+    return (c.title || 'video').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  }
+  $('cards').addEventListener('input', e => {
+    const inp = e.target.closest('.name-input'); if (!inp) return;
+    const c = cardData[Number(inp.dataset.idx)]; if (c) c.customName = inp.value;
+  });
+  $('cards').addEventListener('keydown', e => {
+    const inp = e.target.closest('.name-input');
+    if (inp && e.key === 'Enter') { e.preventDefault(); dlCard(Number(inp.dataset.idx)); }
+  });
   $('cards').addEventListener('click', e => {
     const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
     const idx = Number(b.dataset.idx);
@@ -1441,7 +1559,8 @@
     try {
       const res = await fetch(`${CFG.apiBase}/api/download`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: c.url, format: currentFormat, format_id: c.selectedFormatId, title: c.title || '' }),
+        body: JSON.stringify({ url: c.url, format: currentFormat, format_id: c.selectedFormatId,
+                               title: (cardName(c) || '').trim() || c.title || 'video' }),
       });
       const data = await res.json();
       if (data.error) { c.status = 'error'; c.error = data.error; renderCard(idx); return; }
@@ -1482,6 +1601,17 @@
     a.click();
   }
 
+  // "Name.mp4" from the Mac's Content-Disposition, else the chosen name + extension.
+  function fileNameFrom(res, c) {
+    const cd = res.headers.get('Content-Disposition') || '';
+    const star = cd.match(/filename\*=(?:UTF-8'')?([^;]+)/i);
+    const plain = cd.match(/filename="?([^";]+)"?/i);
+    try { if (star) return decodeURIComponent(star[1].trim().replace(/^"|"$/g, '')); } catch { /* fall through */ }
+    if (plain) return plain[1].trim();
+    const base = (cardName(c) || c.filename || c.title || 'download').trim();
+    return /\.[a-z0-9]{2,4}$/i.test(base) ? base : `${base}.${currentFormat === 'audio' ? 'mp3' : 'mp4'}`;
+  }
+
   async function syncCard(idx) {
     const c = cardData[idx];
     if (!c.jobId || !account) return;
@@ -1491,7 +1621,7 @@
       const res = await fetch(`${CFG.apiBase}/api/file/${c.jobId}`);
       if (!res.ok) throw new Error('Could not get the file from the Mac');
       const blob = await res.blob();
-      const item = await uploadToOneDrive(blob, c.filename || `${c.title || 'download'}`, pct => {
+      const item = await uploadToOneDrive(blob, fileNameFrom(res, c), pct => {
         c.syncProgress = pct; renderCard(idx);
       });
       c.status = 'done'; c.synced = true;
@@ -1517,10 +1647,168 @@
   }
 
   // =====================================================================
+  // Favorites — named links, kept in OneDrive (zvl-favorites.json) + this device
+  // =====================================================================
+  let favorites = [];
+  try { favorites = JSON.parse(localStorage.getItem('zvlFavorites') || '[]'); } catch { favorites = []; }
+  const favoritesFile = () => `/me/drive/root:/${folderPath()}/zvl-favorites.json:/content`;
+  const setFavNote = t => { $('favSyncNote').textContent = t; };
+
+  async function saveFavorites() {
+    localStorage.setItem('zvlFavorites', JSON.stringify(favorites));
+    localStorage.setItem('zvlFavoritesDirty', '1');
+    await pushFavorites();
+  }
+  async function pushFavorites() {
+    if (!account || !navigator.onLine) { setFavNote('Saved on this device — will sync to OneDrive when online.'); return; }
+    try {
+      const res = await graph(favoritesFile(), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), favorites }),
+      });
+      if (!res.ok) throw new Error(res.status);
+      localStorage.removeItem('zvlFavoritesDirty');
+      setFavNote('Favorites saved to OneDrive.');
+    } catch { setFavNote('Saved on this device — OneDrive sync will retry later.'); }
+  }
+  // Same rule as playlists: unsynced changes on this device win.
+  async function pullFavorites() {
+    if (!account || !navigator.onLine) return;
+    if (localStorage.getItem('zvlFavoritesDirty') === '1') { await pushFavorites(); return; }
+    try {
+      const res = await graph(favoritesFile());
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.favorites)) {
+        favorites = data.favorites;
+        localStorage.setItem('zvlFavorites', JSON.stringify(favorites));
+        renderFavorites();
+        setFavNote('Favorites up to date with OneDrive.');
+      }
+    } catch { /* keep the local copy */ }
+  }
+
+  function normalizeUrl(raw) {
+    let u = (raw || '').trim();
+    const found = u.match(/https?:\/\/[^\s<>"']+/i);   // a link inside pasted text
+    if (found) u = found[0];
+    else if (u && !/^[a-z][a-z0-9+.-]*:/i.test(u) && /\.[a-z]{2,}/i.test(u)) u = 'https://' + u;
+    try { return new URL(u).href; } catch { return ''; }
+  }
+  function defaultFavName(url) {
+    try {
+      const x = new URL(url);
+      const last = decodeURIComponent(x.pathname.split('/').filter(Boolean).pop() || '');
+      return (x.hostname.replace(/^www\./, '') + (last ? ' · ' + last : '')).slice(0, 120);
+    } catch { return url.slice(0, 120); }
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+      let ok = false; try { ok = document.execCommand('copy'); } catch { /* no clipboard */ }
+      ta.remove(); return ok;
+    }
+  }
+
+  function addFavorite() {
+    const url = normalizeUrl($('favUrl').value);
+    if (!url) { toast('Paste a valid link first'); $('favUrl').focus(); return; }
+    const name = $('favName').value.trim() || defaultFavName(url);
+    const existing = favorites.find(f => f.url === url);
+    if (existing) {
+      existing.name = name; existing.updatedAt = Date.now();
+      favorites = [existing, ...favorites.filter(f => f !== existing)];
+      toast(`Already saved — renamed to “${name}”`);
+    } else {
+      favorites.unshift({ id: uid(), name, url, createdAt: Date.now() });
+      toast(`Saved “${name}”`);
+    }
+    $('favUrl').value = ''; $('favName').value = ''; $('favName').placeholder = 'Name (optional)';
+    saveFavorites();
+    renderFavorites();
+  }
+  $('favSaveBtn').addEventListener('click', addFavorite);
+  $('favUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('favName').focus(); } });
+  $('favName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addFavorite(); } });
+  // Pasting a link proposes a name right away; the user can overwrite it.
+  $('favUrl').addEventListener('paste', () => setTimeout(() => {
+    const url = normalizeUrl($('favUrl').value);
+    if (url) { $('favUrl').value = url; if (!$('favName').value) $('favName').placeholder = defaultFavName(url); $('favName').focus(); }
+  }, 0));
+  $('favPasteBtn').addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const url = normalizeUrl(text);
+      if (!url) { toast('No link in the clipboard'); return; }
+      $('favUrl').value = url;
+      if (!$('favName').value) $('favName').placeholder = defaultFavName(url);
+      $('favName').focus();
+    } catch { toast('Clipboard blocked — long-press the field and choose Paste'); $('favUrl').focus(); }
+  });
+  $('favSearch').addEventListener('input', renderFavorites);
+
+  function renderFavorites() {
+    const box = $('favList');
+    const q = ($('favSearch').value || '').trim().toLowerCase();
+    const list = favorites.filter(f => !q || f.name.toLowerCase().includes(q) || f.url.toLowerCase().includes(q));
+    if (!favorites.length) {
+      box.innerHTML = `<div class="empty">No favorites yet. Paste a link above, give it a name, and tap <b>Save favorite</b>.<br>Tap a favorite to open it, or <b>Copy</b> to copy its link.</div>`;
+      return;
+    }
+    if (!list.length) { box.innerHTML = `<div class="empty">No favorite matches “${esc(q)}”.</div>`; return; }
+    box.innerHTML = list.map(f => `
+      <div class="list-row">
+        <a class="row-main fav-link" href="${escAttr(f.url)}" target="_blank" rel="noopener noreferrer">
+          <div class="row-title">${esc(f.name)}</div>
+          <div class="fav-url">${esc(f.url)}</div>
+        </a>
+        <div class="row-actions">
+          <button class="small-btn accent" data-act="fav-copy" data-id="${escAttr(f.id)}">Copy</button>
+          <button class="small-btn ghost" data-act="fav-fetch" data-id="${escAttr(f.id)}" title="Send to the Download tab">↓</button>
+          <button class="small-btn ghost" data-act="fav-rename" data-id="${escAttr(f.id)}" title="Rename">✎</button>
+          <button class="small-btn ghost" data-act="fav-del" data-id="${escAttr(f.id)}" title="Delete">✕</button>
+        </div>
+      </div>`).join('');
+  }
+
+  $('favList').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const f = favorites.find(x => x.id === b.dataset.id); if (!f) return;
+    switch (b.dataset.act) {
+      case 'fav-copy':
+        if (await copyText(f.url)) {
+          b.textContent = 'Copied ✓';
+          setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+        } else toast('Could not copy — long-press the link instead');
+        break;
+      case 'fav-fetch':
+        $('urls').value = f.url;
+        showTab('download');
+        go();
+        break;
+      case 'fav-rename': {
+        const name = prompt('New name', f.name);
+        if (name && name.trim()) { f.name = name.trim().slice(0, 120); f.updatedAt = Date.now(); saveFavorites(); renderFavorites(); }
+        break;
+      }
+      case 'fav-del':
+        if (!confirm(`Delete “${f.name}” from favorites?`)) return;
+        favorites = favorites.filter(x => x !== f);
+        saveFavorites(); renderFavorites();
+        break;
+    }
+  });
+
+  // =====================================================================
   // Start
   // =====================================================================
   initMsal();
   renderPlaylists();
+  renderFavorites();
   // Lets the page itself open without a connection (GitHub Pages / HTTPS only).
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
