@@ -794,7 +794,7 @@
     } catch { throw new Error("Can't reach the Mac — is it on and running?"); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.error) throw new Error(data.error || `The Mac answered ${res.status}`);
-    return { src: CFG.apiBase + data.src, type: data.type, title: data.title, thumbnail: data.thumbnail || '' };
+    return { src: CFG.apiBase + data.src, type: data.type, title: data.title, thumbnail: data.thumbnail || '', format: data.format || '' };
   }
   // Saves a link on this device: the Mac downloads it, the page keeps the file.
   async function downloadLinkViaMac(item, onProgress) {
@@ -856,6 +856,12 @@
     }
   });
 
+  function mediaErrorText(el) {
+    const e = el.error;
+    if (!e) return 'unknown error';
+    return ({ 1: 'stopped', 2: 'network problem between the iPhone and the Mac', 3: 'the file could not be decoded',
+              4: 'format not supported by this browser' }[e.code] || 'error ' + e.code) + (e.message ? ` (${e.message})` : '');
+  }
   function setNowPlaying(text, sub) {
     $('nowPlaying').innerHTML = `${esc(text)}${sub ? ` <small>· ${esc(sub)}</small>` : ''}`;
   }
@@ -892,12 +898,24 @@
           player.artwork = s.thumbnail || null;
           await setSource(el, s.src, s.type);
           ready = true;
-          // A stale link (sites expire them): ask the Mac for a fresh one, once.
-          el.addEventListener('error', async () => {
-            if (player.queue[player.index] !== item) return;
-            try { const f = await linkSource(item, true); await setSource(el, f.src, f.type); el.play().catch(() => {}); }
-            catch (err) { setNowPlaying(item.name, err.message); }
-          }, { once: true });
+          // A stale link (sites expire them): ask the Mac for a fresh one, once;
+          // if it still can't play, say why and move on to the next item.
+          let retried = false;
+          const onError = async () => {
+            if (player.queue[player.index] !== item) { el.removeEventListener('error', onError); return; }
+            if (!retried) {
+              retried = true;
+              setNowPlaying(item.name, 'retrying…');
+              try { const f = await linkSource(item, true); await setSource(el, f.src, f.type); el.play().catch(() => {}); return; }
+              catch (err) { setNowPlaying(item.name, err.message); }
+            } else {
+              setNowPlaying(item.name, `can't play: ${mediaErrorText(el)}${s.format ? ' · ' + s.format : ''}`);
+            }
+            el.removeEventListener('error', onError);
+            const n = nextIndex();
+            if (n >= 0 && n !== player.index) setTimeout(() => { if (player.queue[player.index] === item) playIndex(n); }, 2500);
+          };
+          el.addEventListener('error', onError);
         }
       } else if (player.mode === 'offline') {
         const rec = await offlineGet(item.id);
