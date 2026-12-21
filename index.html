@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#f4f1eb" id="themeColor">
+<script>try { if (localStorage.getItem('zvlTheme') === 'night') document.documentElement.dataset.theme = 'night'; } catch (e) {}</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ZacVideoLoader">
 <title>ZacVideoLoader</title>
@@ -17,6 +19,21 @@
     --success: #2d8a4e; --error: #c43d3d; --onedrive: #0078d4; --radius: 14px;
     --shimmer: linear-gradient(90deg, #ebe8e2 25%, #f0ede7 50%, #ebe8e2 75%);
   }
+  /* Night: same layout, dark surfaces, white text */
+  :root[data-theme="night"] {
+    --bg: #121212; --fg: #f4f4f2; --accent: #f0703f; --accent-hover: #ff8455;
+    --muted: #a3a29c; --card: #1e1e1e; --card-border: #333331;
+    --success: #4cc27a; --error: #ff6b6b; --onedrive: #2b8fe6;
+    --shimmer: linear-gradient(90deg, #262626 25%, #2e2e2e 50%, #262626 75%);
+    color-scheme: dark;
+  }
+  :root[data-theme="night"] .small-btn:not(.ghost):not(.blue):not(.accent),
+  :root[data-theme="night"] .card-dl-btn:not(.done):not(.onedrive):not(.synced),
+  :root[data-theme="night"] .dl-all-btn:not(.onedrive) { background: #f4f4f2; color: #121212; }
+  :root[data-theme="night"] .q-chip.active { background: rgba(255,255,255,.08); }
+  :root[data-theme="night"] .badge.saved { background: rgba(255,255,255,.1); color: #c9c8c2; }
+  :root[data-theme="night"] .card.card-error { background: rgba(255,107,107,.07); }
+  :root[data-theme="night"] .modal-backdrop { background: rgba(0,0,0,.6); }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: 'DM Mono', monospace; background: var(--bg); color: var(--fg); min-height: 100vh; overflow-x: hidden; }
   button { font-family: 'DM Mono', monospace; }
@@ -51,6 +68,23 @@
   .audio-face { display: none; align-items: center; justify-content: center; text-align: center; padding: 0 14px; line-height: 1.5; height: 70px; border-radius: 8px; background: rgba(232,93,42,.08); color: var(--accent); font-size: .72rem; letter-spacing: .04em; text-transform: uppercase; gap: 8px; }
   .audio-face.show { display: flex; }
   .player-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  /* Reduced mode: the player is one slim bar, the playlist stays in view */
+  .mini { display: none; }
+  .player.reduced { padding: 8px 10px; }
+  .player.reduced video, .player.reduced audio, .player.reduced .audio-face,
+  .player.reduced .player-bar, .player.reduced .bg-toggle { display: none !important; }
+  .player.reduced .mini { display: block; }
+  .mini-row { display: flex; align-items: center; gap: 6px; }
+  .mini-row .small-btn { min-width: 34px; height: 32px; padding: 0 8px; font-size: .78rem; }
+  .mini-info { flex: 1; min-width: 0; }
+  .mini-title { font-size: .74rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-sub { font-size: .62rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+  .mini-progress { height: 14px; margin-top: 6px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+  .mini-progress div { height: 4px; width: 100%; border-radius: 2px; background: var(--card-border); overflow: hidden; }
+  .mini-progress span { display: block; height: 100%; width: 0; background: var(--accent); }
+  #miniRepeat.on, .mini-row .on { border-color: var(--accent); color: var(--accent); }
+  .theme-btn { width: auto; padding: 0 10px; gap: 6px; font-size: .66rem; letter-spacing: .04em; text-transform: uppercase; }
+  .brand-tools { display: flex; gap: 8px; flex-shrink: 0; }
   .now-playing { flex: 1; min-width: 0; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .now-playing small { color: var(--muted); }
   #repeatBtn.on { border-color: var(--accent); color: var(--accent); }
@@ -219,9 +253,12 @@
       <h1>Zac<em>Video</em>Loader</h1>
       <p>Video &amp; audio · OneDrive · Playlists</p>
     </div>
+    <div class="brand-tools">
+    <button class="icon-btn theme-btn" id="themeBtn" role="switch" aria-checked="false" title="Switch between day and night">☀ Day</button>
     <button class="icon-btn" id="settingsBtn" title="Settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
+    </div>
   </div>
 
   <div class="od-bar">
@@ -243,7 +280,18 @@
       <button class="small-btn ghost" id="repeatBtn" title="Repeat">🔁 off</button>
       <button class="small-btn ghost" id="closePlayerBtn" title="Close">✕</button>
     </div>
-    <label class="bg-toggle"><input type="checkbox" id="bgToggle"> Background mode (sound only, keeps playing when the iPhone is locked)</label>
+    <label class="bg-toggle"><input type="checkbox" id="bgToggle"> Reduced mode (slim bar, sound keeps playing with the screen off)</label>
+    <div class="mini" id="miniBar">
+      <div class="mini-row">
+        <button class="small-btn ghost" id="miniPrev" aria-label="Previous">⏮</button>
+        <button class="small-btn" id="miniPlay" aria-label="Play">▶</button>
+        <button class="small-btn ghost" id="miniNext" aria-label="Next">⏭</button>
+        <div class="mini-info"><div class="mini-title" id="miniTitle">—</div><div class="mini-sub" id="miniSub"></div></div>
+        <button class="small-btn ghost" id="miniRepeat" aria-label="Repeat">🔁</button>
+        <button class="small-btn ghost" id="miniExpand" aria-label="Show the video" title="Show the video">⤢</button>
+      </div>
+      <div class="mini-progress" id="miniProgress" role="slider" aria-label="Position" tabindex="0"><div><span id="miniFill"></span></div></div>
+    </div>
   </div>
 
   <div class="tabs">
@@ -405,7 +453,7 @@
       <small>Where downloads are synced and playlists are stored.</small>
     </div>
     <div class="sync-bar" style="margin:4px 0 0">
-      <p class="sync-note" id="cfgSyncNote">All these settings (and the player's background and repeat choices) are saved in OneDrive and shared by your devices.</p>
+      <p class="sync-note" id="cfgSyncNote">All these settings, plus Reduced mode, repeat and Day/Night, are saved in OneDrive and shared by your devices.</p>
       <button class="small-btn blue" id="cfgSyncBtn">⟳ Sync now</button>
     </div>
     <div class="modal-actions">
@@ -445,6 +493,26 @@
   }
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const isAudioName = n => /\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(n || '');
+
+  // =====================================================================
+  // Day / Night
+  // =====================================================================
+  let theme = localStorage.getItem('zvlTheme') === 'night' ? 'night' : 'day';
+  function applyTheme() {
+    if (theme === 'night') document.documentElement.dataset.theme = 'night';
+    else delete document.documentElement.dataset.theme;
+    const b = $('themeBtn');
+    b.textContent = theme === 'night' ? '☾ Night' : '☀ Day';
+    b.setAttribute('aria-checked', theme === 'night' ? 'true' : 'false');
+    $('themeColor').setAttribute('content', theme === 'night' ? '#121212' : '#f4f1eb');
+  }
+  applyTheme();
+  $('themeBtn').addEventListener('click', () => {
+    theme = theme === 'night' ? 'day' : 'night';
+    localStorage.setItem('zvlTheme', theme);
+    applyTheme();
+    if (typeof settingsTouched === 'function') settingsTouched();     // shared with your other devices
+  });
 
   // =====================================================================
   // Settings (stored on this device; nothing secret here)
@@ -828,7 +896,9 @@
   function applyPlayerLayout() {
     videoEl.classList.toggle('hidden', backgroundMode);
     audioEl.style.display = backgroundMode ? 'block' : 'none';
-    $('audioFace').classList.toggle('show', backgroundMode);
+    $('audioFace').classList.toggle('show', false);
+    $('player').classList.toggle('reduced', backgroundMode);
+    if (typeof refreshMini === 'function') refreshMini();
   }
   applyPlayerLayout();
 
@@ -858,7 +928,40 @@
 
   function setNowPlaying(text, sub) {
     $('nowPlaying').innerHTML = `${esc(text)}${sub ? ` <small>· ${esc(sub)}</small>` : ''}`;
+    player.title = text; player.sub = sub || '';
+    refreshMini();
   }
+  // ---- compact bar (Reduced mode) ----
+  function refreshMini() {
+    if (!$('miniTitle')) return;
+    const el = activeEl();
+    $('miniTitle').textContent = (player.title || '—').replace(/\.[^.]+$/, '');
+    const t = isFinite(el.duration) && el.duration > 0 ? ` · ${fmtDur(el.currentTime) || '0:00'} / ${fmtDur(el.duration)}` : '';
+    $('miniSub').textContent = (player.sub || '') + t;
+    $('miniFill').style.width = isFinite(el.duration) && el.duration > 0 ? `${(el.currentTime / el.duration) * 100}%` : '0';
+    $('miniPlay').textContent = el.paused ? '▶' : '❚❚';
+    $('miniPlay').setAttribute('aria-label', el.paused ? 'Play' : 'Pause');
+  }
+  [videoEl, audioEl].forEach(el => ['timeupdate', 'play', 'pause', 'loadedmetadata', 'emptied'].forEach(ev => el.addEventListener(ev, refreshMini)));
+  $('miniPlay').addEventListener('click', () => { const el = activeEl(); el.paused ? el.play().catch(() => {}) : el.pause(); });
+  $('miniPrev').addEventListener('click', () => playPrev());
+  $('miniNext').addEventListener('click', () => playNext());
+  $('miniRepeat').addEventListener('click', () => $('repeatBtn').click());
+  $('miniExpand').addEventListener('click', () => { $('bgToggle').checked = false; $('bgToggle').dispatchEvent(new Event('change')); settingsTouched(); });
+  function seekFromPointer(e) {
+    const el = activeEl(), box = $('miniProgress').getBoundingClientRect();
+    if (!isFinite(el.duration) || el.duration <= 0) return;
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) - box.left;
+    el.currentTime = Math.max(0, Math.min(1, x / box.width)) * el.duration;
+    refreshMini();
+  }
+  $('miniProgress').addEventListener('click', seekFromPointer);
+  $('miniProgress').addEventListener('touchmove', e => { e.preventDefault(); seekFromPointer(e); }, { passive: false });
+  $('miniProgress').addEventListener('keydown', e => {
+    const el = activeEl();
+    if (e.key === 'ArrowRight') el.currentTime += 10;
+    if (e.key === 'ArrowLeft') el.currentTime = Math.max(0, el.currentTime - 10);
+  });
 
   async function playQueue(items, index, mode, label, playlistId = null) {
     Object.assign(player, { queue: items, index: -1, mode, label, playlistId });
@@ -934,6 +1037,8 @@
     b.textContent = { off: '🔁 off', all: '🔁 all', one: '🔂 one' }[repeatMode];
     b.title = { off: 'No repeat', all: 'Repeat the playlist', one: 'Repeat this item' }[repeatMode];
     b.classList.toggle('on', repeatMode !== 'off');
+    const m = $('miniRepeat');
+    if (m) { m.textContent = repeatMode === 'one' ? '🔂' : '🔁'; m.title = b.title; m.classList.toggle('on', repeatMode !== 'off'); }
   }
   showRepeat();
   $('repeatBtn').addEventListener('click', () => {
@@ -2230,6 +2335,9 @@
         $('bgToggle').checked = remote.player.background;
         $('bgToggle').dispatchEvent(new Event('change'));
       }
+      if (['day', 'night'].includes(remote.player.theme) && remote.player.theme !== theme) {
+        theme = remote.player.theme; localStorage.setItem('zvlTheme', theme); applyTheme();
+      }
       if (['off', 'all', 'one'].includes(remote.player.repeat) && remote.player.repeat !== repeatMode) {
         repeatMode = remote.player.repeat; localStorage.setItem('zvlRepeat', repeatMode); showRepeat();
       }
@@ -2253,7 +2361,7 @@
       version: 2, updatedAt: CFG.updatedAt, from: DEVICE_NAME, deviceId: DEVICE_ID,
       apiBase: CFG.apiBase || '', sharedApiBase: shared, folder: CFG.folder,
       clientId: CFG.clientId, authority: CFG.authority, redirects,
-      player: { background: backgroundMode, repeat: repeatMode },
+      player: { background: backgroundMode, repeat: repeatMode, theme },
     };
     const res = await graph(SETTINGS_PATH + ':/content', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
