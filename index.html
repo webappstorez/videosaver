@@ -369,7 +369,8 @@
 
   <div class="footer">
     Backend: <span id="apiBaseLabel"></span><br>
-    OneDrive folder: <span id="folderLabel"></span>
+    OneDrive folder: <span id="folderLabel"></span><br>
+    Page version: <span id="buildLabel"></span> · GitHub: <span id="commitLabel">…</span>
   </div>
 </div>
 
@@ -500,6 +501,28 @@
   }
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const isAudioName = n => /\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(n || '');
+
+  // =====================================================================
+  // Version: this page's build, and the time of the last commit on GitHub
+  // =====================================================================
+  // Set at each change of this page: shows which version this device runs.
+  const BUILD = '2026-12-21 22:47';
+  $('buildLabel').textContent = BUILD;
+  (async () => {
+    try {
+      const res = await fetch('https://api.github.com/repos/webappstorez/videosaver/commits?per_page=1', { cache: 'no-store' });
+      if (!res.ok) throw new Error(res.status);
+      const [last] = await res.json();
+      const when = new Date(last.commit.committer.date);
+      const pad = n => String(n).padStart(2, '0');
+      const txt = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`;
+      const built = new Date(BUILD.replace(' ', 'T'));
+      // The commit always comes a few minutes after the build; much later means this device has an old copy.
+      const stale = when - built > 30 * 60 * 1000;
+      $('commitLabel').textContent = txt + (stale ? ' — newer page on GitHub: close and reopen this page' : '');
+      if (stale) $('commitLabel').style.color = 'var(--accent)';
+    } catch { $('commitLabel').textContent = 'unknown (offline?)'; }
+  })();
 
   // =====================================================================
   // Day / Night
@@ -1033,8 +1056,8 @@
     // Runs before any wait, so a tap still counts: the iPhone then lets this element play.
     detachHls();
     resetEl(otherEl());
-    resetEl(el);
-    try { const p = el.play(); if (p) p.catch(() => {}); } catch { /* no source yet */ }
+    try { el.pause(); } catch { /* not playing */ }
+    if (!el.currentSrc) { try { const p = el.play(); if (p) p.catch(() => {}); } catch { /* no source yet */ } }
     setNowPlaying(item.name, item.kind === 'link' ? 'asking the Mac…' : 'loading…');
     markPlayingRow();
     player.artwork = null;
