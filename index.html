@@ -50,7 +50,7 @@
   .od-dot.on { background: var(--success); }
   .od-status { flex: 1; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .od-connect-btn { padding: 7px 12px; border: none; border-radius: 8px; background: var(--onedrive); color: #fff; font-size: 0.7rem; font-weight: 500; cursor: pointer; letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; }
-  .od-connect-btn.disconnect { background: var(--fg); }
+  .od-connect-btn.disconnect { background: var(--fg); color: var(--bg); }
   .offline-note { display: none; font-size: .7rem; color: var(--accent); margin: -6px 0 12px; }
   .offline-note.show { display: block; }
 
@@ -83,6 +83,8 @@
   .mini-progress div { height: 4px; width: 100%; border-radius: 2px; background: var(--card-border); overflow: hidden; }
   .mini-progress span { display: block; height: 100%; width: 0; background: var(--accent); }
   #miniRepeat.on, .mini-row .on { border-color: var(--accent); color: var(--accent); }
+  .copy-link { opacity: .7; font-size: .8rem; }
+  .copy-link:hover { opacity: 1; }
   .theme-btn { width: auto; padding: 0 10px; gap: 6px; font-size: .66rem; letter-spacing: .04em; text-transform: uppercase; }
   .brand-tools { display: flex; gap: 8px; flex-shrink: 0; }
   .now-playing { flex: 1; min-width: 0; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -847,6 +849,7 @@
       const Hls = await loadHlsJs();
       if (!Hls || !Hls.isSupported()) throw new Error('This browser cannot play this stream');
       hlsInstance = new Hls({ maxBufferLength: 60 });
+      hlsInstance.on(Hls.Events.ERROR, (_e, d) => { if (d && d.fatal) el.dispatchEvent(new Event('hlsfatal')); });
       hlsInstance.loadSource(src);
       hlsInstance.attachMedia(el);
       return;
@@ -903,27 +906,16 @@
   applyPlayerLayout();
 
   $('bgToggle').addEventListener('change', e => {
-    // Switching keeps the same file and position.
+    // Switching keeps the same item and position; it restarts through playIndex,
+    // which also lets the iPhone play the other element (this is a tap).
     const from = activeEl();
-    const pos = from.currentTime, wasPlaying = !from.paused, src = from.currentSrc || from.src;
-    from.pause();
+    const pos = from.currentTime || 0, wasPlaying = !from.paused;
     backgroundMode = $('bgToggle').checked;
     localStorage.setItem('zvlBackground', backgroundMode ? '1' : '0');
     applyPlayerLayout();
     if (e.isTrusted) settingsTouched();
-    const cur = player.queue[player.index];
-    if (cur && (hlsInstance || (cur.kind === 'link' && !String(src).startsWith('blob:')))) {
-      detachHls();
-      from.removeAttribute('src'); from.load();
-      playIndex(player.index, pos, wasPlaying);       // a link streams again for the new mode
-      return;
-    }
-    if (src) {
-      const to = activeEl();
-      to.src = src;
-      to.addEventListener('loadedmetadata', () => { try { to.currentTime = pos; } catch {} }, { once: true });
-      if (wasPlaying) to.play().catch(() => {});
-    }
+    if (player.index >= 0 && player.queue[player.index]) playIndex(player.index, pos, wasPlaying);
+    else resetEl(from);
   });
 
   function setNowPlaying(text, sub) {
@@ -969,65 +961,140 @@
     await playIndex(index);
   }
 
+  const otherEl = () => (backgroundMode ? videoEl : audioEl);
+  function resetEl(el) {
+    try { el.pause(); } catch { /* not started */ }
+    el.removeAttribute('src');
+    try { el.load(); } catch { /* nothing loaded */ }
+  }
+  function mediaErrorText(el) {
+    const e = el.error;
+    if (!e) return 'no answer from the source';
+    return ({ 2: 'network problem between this device and the Mac', 3: 'the file could not be decoded',
+              4: 'format not supported here' }[e.code] || 'error ' + e.code);
+  }
+
+  // Each start gets a number: anything still loading for an older start is dropped.
   async function playIndex(i, startAt = 0, autoplay = true) {
     if (i < 0 || i >= player.queue.length) return;
+    const token = (player.token = (player.token || 0) + 1);
+    const alive = () => token === player.token;
+    if (player.cleanup) { player.cleanup(); player.cleanup = null; }
     player.index = i;
     const item = player.queue[i];
     const el = activeEl();
+    // Runs before any wait, so a tap still counts: the iPhone then lets this element play.
+    detachHls();
+    resetEl(otherEl());
+    resetEl(el);
+    try { const p = el.play(); if (p) p.catch(() => {}); } catch { /* no source yet */ }
     setNowPlaying(item.name, item.kind === 'link' ? 'asking the Mac…' : 'loading…');
     markPlayingRow();
-    detachHls();
     player.artwork = null;
-    try {
-      let src, blob = null, ready = false;
-      const local = item.kind ? null : findLocal(item.name); // same file in the chosen local folder
+
+    // Where this item plays from; fresh = ask again (expired links).
+    async function load(fresh) {
       if (item.kind === 'device') {
         const rec = await offlineGet(item.id);
-        if (!rec) throw new Error(onThisDevice(item) ? 'File missing on this device — add it again'
-                                                     : `Only on ${item.deviceName || 'another device'}`);
-        blob = rec.blob;
-      } else if (item.kind === 'link') {
-        const rec = await offlineGet(item.id).catch(() => null);
-        if (rec) blob = rec.blob;
-        else if (!navigator.onLine) throw new Error('Not saved on this device yet');
-        else {
-          const s = await linkSource(item);
-          player.artwork = s.thumbnail || null;
-          await setSource(el, s.src, s.type);
-          ready = true;
-          // A stale link (sites expire them): ask the Mac for a fresh one, once.
-          el.addEventListener('error', async () => {
-            if (player.queue[player.index] !== item) return;
-            try { const f = await linkSource(item, true); await setSource(el, f.src, f.type); el.play().catch(() => {}); }
-            catch (err) { setNowPlaying(item.name, err.message); }
-          }, { once: true });
-        }
-      } else if (player.mode === 'offline') {
+        if (!rec) throw new Error(onThisDevice(item) ? 'file missing on this device — add it again'
+                                                     : `only on ${item.deviceName || 'another device'}`);
+        return { blob: rec.blob };
+      }
+      if (item.kind === 'link') {
+        const rec = fresh ? null : await offlineGet(item.id).catch(() => null);
+        if (rec) return { blob: rec.blob };
+        if (!navigator.onLine) throw new Error('not saved on this device yet');
+        const s = await linkSource(item, fresh);
+        player.artwork = s.thumbnail || null;
+        return { src: s.src, type: s.type };
+      }
+      const local = findLocal(item.name);   // same file in the chosen local folder
+      if (player.mode === 'offline' && !fresh) {
         const rec = await offlineGet(item.id);
-        if (rec) blob = rec.blob;
-        else if (local) blob = await local.getFile();
-        else throw new Error('Not saved on this device yet');
-      } else if (local) {
-        blob = await local.getFile();
-      } else {
-        src = await getStreamUrl(item.id);
+        if (rec) return { blob: rec.blob };
+        if (local) return { blob: await local.getFile() };
+        throw new Error('not saved on this device yet');
       }
-      if (blob) {
+      if (local && !fresh) return { blob: await local.getFile() };
+      return { src: await getStreamUrl(item.id) };
+    }
+    async function attach(source) {
+      if (source.blob) {
         if (player.objectUrl) URL.revokeObjectURL(player.objectUrl);
-        src = player.objectUrl = URL.createObjectURL(blob);
+        player.objectUrl = URL.createObjectURL(source.blob);
+        await setSource(el, player.objectUrl, 'file');
+      } else {
+        await setSource(el, source.src, source.type);
       }
-      if (!ready) el.src = src;
       if (startAt > 0) el.addEventListener('loadedmetadata', () => { try { el.currentTime = startAt; } catch {} }, { once: true });
-      if (autoplay) await el.play().catch(() => { /* iPhone may want a tap on play the first time */ });
-      player.failed = 0;
-      setNowPlaying(item.name, `${i + 1}/${player.queue.length}${player.label ? ' · ' + player.label : ''}`);
-      updateMediaSession(item);
-    } catch (err) {
-      setNowPlaying(item.name, err.message);
-      // Skip what can't play and keep the list going (one lap at most if nothing plays).
+    }
+    function skip(reason) {
+      if (!alive()) return;
+      setNowPlaying(item.name, `can't play: ${reason}`);
       player.failed = (player.failed || 0) + 1;
       const n = nextIndex();
-      if (n >= 0 && player.failed < player.queue.length) setTimeout(() => { if (player.index === i) playIndex(n); }, 1500);
+      if (n >= 0 && n !== i && player.failed < player.queue.length) {
+        setTimeout(() => { if (alive()) playIndex(n); }, 2500);
+      }
+    }
+
+    // Errors and silence: one fresh retry, then the next item.
+    let retried = false, started = false, watchdog = null;
+    const retry = async reason => {
+      if (!alive()) return;
+      if (retried) return skip(reason);
+      retried = true;
+      setNowPlaying(item.name, 'retrying…');
+      try {
+        const source = await load(true);
+        if (!alive()) return;
+        await attach(source);
+        armWatchdog();
+        if (autoplay) el.play().catch(() => {});
+      } catch (err) { skip(err.message); }
+    };
+    const onError = () => { if (alive() && el.error && el.error.code !== 1) retry(mediaErrorText(el)); };
+    const onStart = () => {
+      if (!alive()) return;
+      started = true; player.failed = 0; clearTimeout(watchdog);
+      setNowPlaying(item.name, `${i + 1}/${player.queue.length}${player.label ? ' · ' + player.label : ''}`);
+      updateMediaSession(item);
+    };
+    const armWatchdog = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => { if (alive() && !started && autoplay && !el.paused) retry('no answer from the source'); }, 30000);
+    };
+    const onHlsFatal = () => { if (alive()) retry('the stream stopped'); };
+    el.addEventListener('error', onError);
+    el.addEventListener('hlsfatal', onHlsFatal);
+    el.addEventListener('playing', onStart);
+    el.addEventListener('loadedmetadata', onStart);
+    player.cleanup = () => {
+      clearTimeout(watchdog);
+      el.removeEventListener('error', onError);
+      el.removeEventListener('hlsfatal', onHlsFatal);
+      el.removeEventListener('playing', onStart);
+      el.removeEventListener('loadedmetadata', onStart);
+    };
+
+    try {
+      const source = await load(false);
+      if (!alive()) return;
+      await attach(source);
+      if (!alive()) return;
+      armWatchdog();
+      if (autoplay) {
+        try { await el.play(); }
+        catch (err) {
+          if (!alive()) return;
+          if (err && err.name === 'NotAllowedError') setNowPlaying(item.name, 'tap ▶ to start');
+          else if (!started) retry(err && err.message || 'could not start');
+        }
+      }
+    } catch (err) {
+      if (!alive()) return;
+      if (item.kind === 'link' && !retried && navigator.onLine) retry(err.message);
+      else skip(err.message);
     }
   }
   // Repeat: off -> whole playlist -> this item.
@@ -1065,8 +1132,10 @@
   $('nextBtn').addEventListener('click', playNext);
   $('prevBtn').addEventListener('click', playPrev);
   $('closePlayerBtn').addEventListener('click', () => {
+    player.token = (player.token || 0) + 1;
+    if (player.cleanup) { player.cleanup(); player.cleanup = null; }
     detachHls();
-    [videoEl, audioEl].forEach(el => { el.pause(); el.removeAttribute('src'); el.load(); });
+    [videoEl, audioEl].forEach(resetEl);
     if (player.objectUrl) { URL.revokeObjectURL(player.objectUrl); player.objectUrl = null; }
     player.queue = []; player.index = -1; player.playlistId = null;
     setNowPlaying('—');
@@ -1647,6 +1716,7 @@
               <div class="row-meta">${it.kind === 'link' ? esc(hostOf(it.url)) : fmtSize(it.size)}${badge}</div>
             </div>
             <div class="row-actions">
+              ${it.kind === 'link' ? `<button class="small-btn ghost copy-link" data-act="copy-link" data-i="${i}" title="Copy link" aria-label="Copy link">⧉</button>` : ''}
               <button class="small-btn" data-act="play" data-i="${i}">▶</button>
               <button class="small-btn ghost" data-act="up" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
               <button class="small-btn ghost" data-act="remove" data-i="${i}">✕</button>
@@ -1698,6 +1768,12 @@
         break;
       }
       case 'dl-missing': downloadMissing(pl); break;
+      case 'copy-link': {
+        const it = pl.items[i];
+        if (it && it.url && await copyText(it.url)) { b.textContent = '✓'; setTimeout(() => { b.textContent = '⧉'; }, 1200); }
+        else toast('Could not copy the link');
+        break;
+      }
       case 'add-items': openAdd(pl); break;
     }
   });
