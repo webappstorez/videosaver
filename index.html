@@ -433,6 +433,11 @@
       <small>Only needed for the Download tab. Library and playlists work from OneDrive alone.</small>
     </div>
     <div class="field">
+      <label>Access key (from your Mac)</label>
+      <input id="cfgApiKey" placeholder="the key in ~/PycharmProjects/reclip/.zvl_key" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <small>Protects your Mac now that it can be reached from the Internet (car). Shared by your devices through OneDrive.</small>
+    </div>
+    <div class="field">
       <label>Azure AD client ID</label>
       <input id="cfgClientId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
     </div>
@@ -538,12 +543,18 @@
     } catch { return { ...DEFAULTS }; }
   }
   let CFG = loadCfg();
+  // Every call to the Mac carries the access key (media players can't send headers).
+  function api(path) {
+    const url = (CFG.apiBase || '') + path;
+    return CFG.apiKey ? url + (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(CFG.apiKey) : url;
+  }
   function showCfgLabels() {
     $('apiBaseLabel').textContent = CFG.apiBase || 'not set — open ⚙ Settings';
     $('folderLabel').textContent = CFG.folder;
   }
   function openSettings() {
     $('cfgApiBase').value = CFG.apiBase;
+    $('cfgApiKey').value = CFG.apiKey || '';
     $('cfgClientId').value = CFG.clientId;
     $('cfgRedirect').value = CFG.redirect;
     $('cfgAuthority').value = CFG.authority;
@@ -582,6 +593,7 @@
     const oldFolder = CFG.folder;
     CFG = {
       apiBase: ($('cfgApiBase').value.trim() || DEFAULTS.apiBase).replace(/\/+$/, ''),
+      apiKey: $('cfgApiKey').value.trim(),
       clientId: $('cfgClientId').value.trim(),
       redirect: $('cfgRedirect').value.trim() || DEFAULTS.redirect,
       authority: $('cfgAuthority').value,
@@ -862,7 +874,7 @@
     const timer = setTimeout(() => ctl.abort(), waitSec * 1000);
     let res;
     try {
-      res = await fetch(`${CFG.apiBase}/api/stream/info?url=${encodeURIComponent(item.url)}&mode=${mode}${fresh ? '&fresh=1' : ''}`,
+      res = await fetch(api(`/api/stream/info?url=${encodeURIComponent(item.url)}&mode=${mode}${fresh ? '&fresh=1' : ''}`),
                         { signal: ctl.signal });
     } catch (err) {
       throw new Error(err && err.name === 'AbortError' ? 'the Mac took too long to answer'
@@ -870,12 +882,12 @@
     } finally { clearTimeout(timer); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.error) throw new Error(data.error || `The Mac answered ${res.status}`);
-    return { src: CFG.apiBase + data.src, type: data.type, title: data.title, thumbnail: data.thumbnail || '' };
+    return { src: api(data.src), type: data.type, title: data.title, thumbnail: data.thumbnail || '' };
   }
   // Saves a link on this device: the Mac downloads it, the page keeps the file.
   async function downloadLinkViaMac(item, onProgress) {
     if (!CFG.apiBase) throw new Error("Set your Mac's address in ⚙ Settings");
-    const start = await fetch(`${CFG.apiBase}/api/download`, {
+    const start = await fetch(api(`/api/download`), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: item.url, format: 'video', format_id: '', title: item.name || '' }),
     }).then(r => r.json());
@@ -883,13 +895,13 @@
     const t0 = Date.now();
     for (;;) {
       await new Promise(r => setTimeout(r, 2000));
-      const st = await fetch(`${CFG.apiBase}/api/status/${start.job_id}`).then(r => r.json());
+      const st = await fetch(api(`/api/status/${start.job_id}`)).then(r => r.json());
       if (st.status === 'done') break;
       if (st.status === 'error') throw new Error(st.error || 'download failed');
       if (Date.now() - t0 > 20 * 60 * 1000) throw new Error('The Mac took too long');
       if (onProgress) onProgress(0);
     }
-    return fetchWithProgress(`${CFG.apiBase}/api/file/${start.job_id}`, '', onProgress);
+    return fetchWithProgress(api(`/api/file/${start.job_id}`), '', onProgress);
   }
 
   // =====================================================================
@@ -2064,6 +2076,7 @@
   }
   function friendlyError(err) {
     if (!err) return 'Download failed';
+    if (err.includes('Access key')) return err;
     if (err.includes('Unsupported URL')) return 'This site is not supported';
     if (err.includes('Video unavailable')) return 'Video is unavailable or private';
     if (err.includes('Private video')) return 'This video is private';
@@ -2097,7 +2110,7 @@
       for (let i = 0; i < urls.length; i++) {
         if (urls[i].includes('list=')) {
           try {
-            const res = await fetch(`${CFG.apiBase}/api/playlist`, {
+            const res = await fetch(api(`/api/playlist`), {
               method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: urls[i] }),
             });
             const data = await res.json();
@@ -2139,7 +2152,7 @@
 
   async function infoWithProgress(idx, url) {
     const c = cardData[idx];
-    const res = await fetch(`${CFG.apiBase}/api/info/start`, {
+    const res = await fetch(api(`/api/info/start`), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
     });
     const started = await res.json();
@@ -2167,7 +2180,7 @@
     try {
       for (;;) {
         await new Promise(r => setTimeout(r, 400));
-        const r = await fetch(`${CFG.apiBase}/api/info/status/${started.job_id}`);
+        const r = await fetch(api(`/api/info/status/${started.job_id}`));
         const st = await r.json();
         if (st.stage) c.stage = st.stage;
         if (st.pct && st.pct > pct && st.pct < 100) show(st.pct);
@@ -2303,7 +2316,7 @@
     c.status = 'downloading'; c.error = null;
     renderCard(idx);
     try {
-      const res = await fetch(`${CFG.apiBase}/api/download`, {
+      const res = await fetch(api(`/api/download`), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: c.url, format: currentFormat, format_id: c.selectedFormatId,
                                title: (cardName(c) || '').trim() || c.title || 'video' }),
@@ -2325,7 +2338,7 @@
       const iv = setInterval(async () => {
         try {
           if (Date.now() - started > 10 * 60 * 1000) throw new Error('Took too long — try again');
-          const res = await fetch(`${CFG.apiBase}/api/status/${c.jobId}`);
+          const res = await fetch(api(`/api/status/${c.jobId}`));
           const data = await res.json();
           if (data.status === 'done') { c.status = 'done'; c.filename = data.filename; }
           else if (data.status === 'error') { c.status = 'error'; c.error = data.error; }
@@ -2342,7 +2355,7 @@
     const c = cardData[idx];
     if (!c.jobId) return;
     const a = document.createElement('a');
-    a.href = `${CFG.apiBase}/api/file/${c.jobId}`;
+    a.href = api(`/api/file/${c.jobId}`);
     a.download = c.filename || '';
     a.click();
   }
@@ -2364,7 +2377,7 @@
     c.status = 'syncing'; c.syncProgress = 0;
     renderCard(idx);
     try {
-      const res = await fetch(`${CFG.apiBase}/api/file/${c.jobId}`);
+      const res = await fetch(api(`/api/file/${c.jobId}`));
       if (!res.ok) throw new Error('Could not get the file from the Mac');
       const blob = await res.blob();
       const item = await uploadToOneDrive(blob, fileNameFrom(res, c), pct => {
@@ -2424,6 +2437,7 @@
     } else if (remote.sharedApiBase) {
       CFG.apiBase = String(remote.sharedApiBase).replace(/\/+$/, '');
     }
+    if (remote.apiKey) CFG.apiKey = String(remote.apiKey);
     if (remote.clientId) CFG.clientId = remote.clientId;
     if (remote.authority) CFG.authority = remote.authority;
     // The redirect address belongs to one page address (GitHub Pages or the Mac's page).
@@ -2458,6 +2472,7 @@
     const body = {
       version: 2, updatedAt: CFG.updatedAt, from: DEVICE_NAME, deviceId: DEVICE_ID,
       apiBase: CFG.apiBase || '', sharedApiBase: shared, folder: CFG.folder,
+      apiKey: CFG.apiKey || (remote && remote.apiKey) || '',
       clientId: CFG.clientId, authority: CFG.authority, redirects,
       player: { background: backgroundMode, repeat: repeatMode, theme },
     };
@@ -2510,6 +2525,7 @@
     $('cfgApiBase').value = api.value;
     const typed = {
       apiBase: ($('cfgApiBase').value.trim() || DEFAULTS.apiBase).replace(/\/+$/, ''),
+      apiKey: $('cfgApiKey').value.trim(),
       clientId: $('cfgClientId').value.trim(),
       redirect: $('cfgRedirect').value.trim() || DEFAULTS.redirect,
       authority: $('cfgAuthority').value,
