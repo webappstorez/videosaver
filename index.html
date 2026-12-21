@@ -868,7 +868,7 @@
     }
     el.src = src;
   }
-  async function linkSource(item, fresh = false, mode = backgroundMode ? 'audio' : 'video', waitSec = 90) {
+  async function linkSource(item, fresh = false, mode = 'video', waitSec = 90) {
     if (!CFG.apiBase) throw new Error("Set your Mac's address in ⚙ Settings to play links");
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), waitSec * 1000);
@@ -1056,19 +1056,9 @@
         const rec = fresh ? null : await offlineGet(item.id).catch(() => null);
         if (rec) return { blob: rec.blob };
         if (!navigator.onLine) throw new Error('not saved on this device yet');
-        let s;
-        if (backgroundMode) {
-          // Reduced mode asks for sound only; if that is slow or fails, it takes the
-          // same stream as Normal mode (the audio element plays its sound).
-          try { s = await linkSource(item, fresh, 'audio', 15); s.mode = 'audio'; }
-          catch (err) {
-            if (!alive()) throw err;
-            setNowPlaying(item.name, 'asking the Mac (video stream)…');
-            s = await linkSource(item, fresh, 'video');
-          }
-        } else {
-          s = await linkSource(item, fresh, 'video');
-        }
+        // One stream for both modes: in Reduced mode the audio element plays the sound
+        // of the same stream Normal mode shows (sound-only requests were slow on YouTube).
+        const s = await linkSource(item, fresh, 'video');
         player.artwork = s.thumbnail || null;
         return { src: s.src, type: s.type, mode: s.mode || 'video' };
       }
