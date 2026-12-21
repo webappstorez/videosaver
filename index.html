@@ -922,17 +922,46 @@
   }
   applyPlayerLayout();
 
+  // Switching Normal <-> Reduced while playing: the other element takes the SAME
+  // stream at the same second, right away and inside the tap (so the iPhone lets it
+  // play). Nothing is asked again from the Mac, so the sound doesn't stop.
+  function handOff(from, to, src, pos, wasPlaying) {
+    const index = player.index;
+    const token = (player.token = (player.token || 0) + 1);
+    if (player.cleanup) { player.cleanup(); player.cleanup = null; }
+    try { from.pause(); } catch { /* not playing */ }
+    to.src = src;
+    const seek = () => { try { if (pos > 0) to.currentTime = pos; } catch { /* not seekable yet */ } };
+    to.addEventListener('loadedmetadata', seek, { once: true });
+    if (wasPlaying) { const p = to.play(); if (p) p.catch(() => {}); }
+    const onError = () => {
+      // The stream didn't take on this element: load the item again the usual way.
+      if (token === player.token && to.error && to.error.code !== 1) playIndex(index, to.currentTime || pos, wasPlaying);
+    };
+    const onStart = () => { if (token === player.token) updateMediaSession(player.queue[index]); };
+    to.addEventListener('error', onError);
+    to.addEventListener('playing', onStart);
+    player.cleanup = () => { to.removeEventListener('error', onError); to.removeEventListener('playing', onStart); };
+    setTimeout(() => { if (token === player.token) resetEl(from); }, 1500);
+  }
+
   $('bgToggle').addEventListener('change', e => {
-    // Switching keeps the same item and position; it restarts through playIndex,
-    // which also lets the iPhone play the other element (this is a tap).
     const from = activeEl();
     const pos = from.currentTime || 0, wasPlaying = !from.paused;
     backgroundMode = $('bgToggle').checked;
     localStorage.setItem('zvlBackground', backgroundMode ? '1' : '0');
     applyPlayerLayout();
     if (e.isTrusted) settingsTouched();
-    if (player.index >= 0 && player.queue[player.index]) playIndex(player.index, pos, wasPlaying);
-    else resetEl(from);
+    const to = activeEl();
+    const src = player.source && player.source.index === player.index ? player.source : null;
+    const item = player.queue[player.index];
+    if (!item) { resetEl(from); return; }
+    // Same stream when it plays natively (files, Safari HLS). A sound-only stream can't
+    // show a picture, and hls.js streams are tied to their element: those load again.
+    const native = src && (src.type !== 'hls' || to.canPlayType('application/vnd.apple.mpegurl'));
+    const soundOnlyToVideo = src && src.mode === 'audio' && !backgroundMode;
+    if (native && !soundOnlyToVideo && !hlsInstance) handOff(from, to, src.src, pos, wasPlaying);
+    else playIndex(player.index, pos, wasPlaying);
   });
 
   function setNowPlaying(text, sub) {
@@ -996,6 +1025,7 @@
     if (i < 0 || i >= player.queue.length) return;
     const token = (player.token = (player.token || 0) + 1);
     const alive = () => token === player.token;
+    player.source = null;
     if (player.cleanup) { player.cleanup(); player.cleanup = null; }
     player.index = i;
     const item = player.queue[i];
@@ -1020,7 +1050,7 @@
       if (item.kind === 'link' && fresh && backgroundMode) {
         const s = await linkSource(item, true, 'video');
         player.artwork = s.thumbnail || null;
-        return { src: s.src, type: s.type };
+        return { src: s.src, type: s.type, mode: 'video' };
       }
       if (item.kind === 'link') {
         const rec = fresh ? null : await offlineGet(item.id).catch(() => null);
@@ -1030,7 +1060,7 @@
         if (backgroundMode) {
           // Reduced mode asks for sound only; if that is slow or fails, it takes the
           // same stream as Normal mode (the audio element plays its sound).
-          try { s = await linkSource(item, fresh, 'audio', 15); }
+          try { s = await linkSource(item, fresh, 'audio', 15); s.mode = 'audio'; }
           catch (err) {
             if (!alive()) throw err;
             setNowPlaying(item.name, 'asking the Mac (video stream)…');
@@ -1040,7 +1070,7 @@
           s = await linkSource(item, fresh, 'video');
         }
         player.artwork = s.thumbnail || null;
-        return { src: s.src, type: s.type };
+        return { src: s.src, type: s.type, mode: s.mode || 'video' };
       }
       const local = findLocal(item.name);   // same file in the chosen local folder
       if (player.mode === 'offline' && !fresh) {
@@ -1057,8 +1087,10 @@
         if (player.objectUrl) URL.revokeObjectURL(player.objectUrl);
         player.objectUrl = URL.createObjectURL(source.blob);
         await setSource(el, player.objectUrl, 'file');
+        player.source = { src: player.objectUrl, type: 'file', mode: 'file', index: i };
       } else {
         await setSource(el, source.src, source.type);
+        player.source = { src: source.src, type: source.type, mode: source.mode || 'file', index: i };
       }
       if (startAt > 0) el.addEventListener('loadedmetadata', () => { try { el.currentTime = startAt; } catch {} }, { once: true });
     }
