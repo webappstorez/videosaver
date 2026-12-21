@@ -856,13 +856,18 @@
     }
     el.src = src;
   }
-  async function linkSource(item, fresh = false) {
+  async function linkSource(item, fresh = false, mode = backgroundMode ? 'audio' : 'video', waitSec = 90) {
     if (!CFG.apiBase) throw new Error("Set your Mac's address in ⚙ Settings to play links");
-    const mode = backgroundMode ? 'audio' : 'video';
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), waitSec * 1000);
     let res;
     try {
-      res = await fetch(`${CFG.apiBase}/api/stream/info?url=${encodeURIComponent(item.url)}&mode=${mode}${fresh ? '&fresh=1' : ''}`);
-    } catch { throw new Error("Can't reach the Mac — is it on and running?"); }
+      res = await fetch(`${CFG.apiBase}/api/stream/info?url=${encodeURIComponent(item.url)}&mode=${mode}${fresh ? '&fresh=1' : ''}`,
+                        { signal: ctl.signal });
+    } catch (err) {
+      throw new Error(err && err.name === 'AbortError' ? 'the Mac took too long to answer'
+                                                       : "Can't reach the Mac — is it on and running?");
+    } finally { clearTimeout(timer); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.error) throw new Error(data.error || `The Mac answered ${res.status}`);
     return { src: CFG.apiBase + data.src, type: data.type, title: data.title, thumbnail: data.thumbnail || '' };
@@ -931,7 +936,7 @@
     const t = isFinite(el.duration) && el.duration > 0 ? ` · ${fmtDur(el.currentTime) || '0:00'} / ${fmtDur(el.duration)}` : '';
     $('miniSub').textContent = (player.sub || '') + t;
     $('miniFill').style.width = isFinite(el.duration) && el.duration > 0 ? `${(el.currentTime / el.duration) * 100}%` : '0';
-    $('miniPlay').textContent = el.paused ? '▶' : '❚❚';
+    $('miniPlay').textContent = el.paused || !el.currentSrc ? '▶' : '❚❚';
     $('miniPlay').setAttribute('aria-label', el.paused ? 'Play' : 'Pause');
   }
   [videoEl, audioEl].forEach(el => ['timeupdate', 'play', 'pause', 'loadedmetadata', 'emptied'].forEach(ev => el.addEventListener(ev, refreshMini)));
@@ -1000,11 +1005,28 @@
                                                      : `only on ${item.deviceName || 'another device'}`);
         return { blob: rec.blob };
       }
+      if (item.kind === 'link' && fresh && backgroundMode) {
+        const s = await linkSource(item, true, 'video');
+        player.artwork = s.thumbnail || null;
+        return { src: s.src, type: s.type };
+      }
       if (item.kind === 'link') {
         const rec = fresh ? null : await offlineGet(item.id).catch(() => null);
         if (rec) return { blob: rec.blob };
         if (!navigator.onLine) throw new Error('not saved on this device yet');
-        const s = await linkSource(item, fresh);
+        let s;
+        if (backgroundMode) {
+          // Reduced mode asks for sound only; if that is slow or fails, it takes the
+          // same stream as Normal mode (the audio element plays its sound).
+          try { s = await linkSource(item, fresh, 'audio', 15); }
+          catch (err) {
+            if (!alive()) throw err;
+            setNowPlaying(item.name, 'asking the Mac (video stream)…');
+            s = await linkSource(item, fresh, 'video');
+          }
+        } else {
+          s = await linkSource(item, fresh, 'video');
+        }
         player.artwork = s.thumbnail || null;
         return { src: s.src, type: s.type };
       }
